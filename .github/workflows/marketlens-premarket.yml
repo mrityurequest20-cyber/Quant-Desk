@@ -1,0 +1,50 @@
+# MarketLens pre-market: each trading morning, GIFT NIFTY (NSE's market status) and the overnight cues (Yahoo) read
+# through the nightly model (premarket_model.json, from the MarketLens build) into data/premarket.json on the
+# published site. Three runs before the open; public data only, read-only GETs. The site branch is re-published with
+# a lease on the commit it was read from, so a nightly build that lands in between is never overwritten.
+name: MarketLens pre-market
+
+on:
+  schedule:
+    - cron: "47 2 * * 1-5"         # 08:17 IST
+    - cron: "17 3 * * 1-5"         # 08:47 IST
+    - cron: "37 3 * * 1-5"         # 09:07 IST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marketlens-premarket
+  cancel-in-progress: false
+
+env:
+  PYTHONUNBUFFERED: "1"
+  TZ: Asia/Kolkata
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write               # re-publish the marketlens-site branch (and nothing else)
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - name: Read the published site
+        run: |
+          git fetch --depth 1 origin marketlens-site
+          echo "LEASE=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_ENV"
+          mkdir _site && git archive FETCH_HEAD | tar -x -C _site
+      - name: GIFT NIFTY and the overnight cues, through the model
+        run: python -m marketlens premarket --site _site
+      - name: Publish (only if a snapshot was written)
+        run: |
+          if [ -f _site/data/premarket.json ] && [ "$(git show FETCH_HEAD:data/premarket.json 2>/dev/null | sha256sum)" != "$(sha256sum < _site/data/premarket.json)" ]; then
+            PUSH_LEASE="$LEASE" deploy/push-dir.sh _site marketlens-site "MarketLens pre-market $(date '+%F %H:%M')"
+          else
+            echo "no new snapshot"
+          fi

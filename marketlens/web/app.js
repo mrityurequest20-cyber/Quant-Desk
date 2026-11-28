@@ -185,7 +185,7 @@ function renderNav(ov, active) {
   const a = (href, label, tag = "") => `<a href="${href}" class="${active === href ? "on" : ""}">${label}${tag ? `<span class="tag">${tag}</span>` : ""}</a>`;
   $("#nav").innerHTML = `
     <div class="nav-h">Market</div>
-    ${a("#/pulse", "Market pulse")}${a("#/news", "News", (() => { const n = (ov.news_top || []).filter((x) => x.heat === "flaring").length; return n ? n + " flaring" : ""; })())}${a("#/screener", "Volatility screener")}${a("#/positioning", "Who holds what")}
+    ${a("#/pulse", "Market pulse")}${a("#/premarket", "Pre-market")}${a("#/news", "News", (() => { const n = (ov.news_top || []).filter((x) => x.heat === "flaring").length; return n ? n + " flaring" : ""; })())}${a("#/screener", "Volatility screener")}${a("#/positioning", "Who holds what")}
     ${a("#/breadth", "Whole F&O market")}${a("#/commodities", "Commodities (MCX)")}${a("#/flows", "FII / DII money")}${a("#/calendar", "Calendar")}${a("#/alerts", "Alerts")}${a("#/compare", "Compare")}${a("#/health", "Data health")}
     <div class="nav-h">Indices</div>
     ${idx.map((u) => a(`#/sym/${u.slug}`, u.symbol, vp(chgOf(u.symbol), 1) + "%")).join("")}
@@ -226,9 +226,11 @@ async function pagePulse(app, ov) {
   const n = m.NIFTY || {}, bn = m.BANKNIFTY || {};
   const fiiLS = ov.participants?.rows?.find((r) => r.who === "FII" && r.metric === "idx_fut_long_share");
   const fl = ov.flows?.FII;
+  const PMs = await premarketData();
   app.innerHTML = `
     <div class="page-h"><div><h1>Market pulse</h1><div class="sub">What the derivatives market is pricing, and how unusual it is. Live panels refresh every 5 seconds in the session; the analysis below is at the close of ${ov.asof}.</div></div></div>
     ${liveSlot({ kind: "pulse", ov })}
+    ${premarketPulseCard(PMs) ? `<div class="grid g2" style="margin-bottom:16px">${premarketPulseCard(PMs)}</div>` : ""}
     <div class="grid g4">
       ${kpi({ label: "India VIX (fear gauge)", value: num(ov.vix.now, 2), p: ov.vix.p1y, lo: "calm", hi: "fearful",
         foot: `≈ ${(ov.vix.now / Math.sqrt(252)).toFixed(2)}% expected NIFTY move a day` })}
@@ -764,6 +766,58 @@ function pageSituation(app, N, id) {
   const w = c.activity.weekly;
   chart("#nwk", { xAxis: axisX(w.map((x) => x[0]), t, { boundaryGap: true }), yAxis: axisY(t, (v) => v, { scale: false, minInterval: 1 }),
     series: [{ name: "Stories", type: "bar", data: w.map((x) => x[1]), itemStyle: { color: t.s1 } }] });
+}
+// ---------------------------------------------------------------- pre-market (engine/premarket.py, marketlens/premarket.py)
+async function premarketData() { try { return await getJSON("data/premarket.json"); } catch (e) { return null; } }
+const istToday = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+function pmFresh(P) { return P && String(P.asof || "").slice(0, 10) === istToday(); }
+async function pagePremarket(app, ov) {
+  $("#crumbs").textContent = "Pre-market";
+  const P = await premarketData();
+  const head = `<div class="page-h"><div><h1>Pre-market</h1><div class="sub">Where NIFTY should open, how big the day should be, and the regime: GIFT NIFTY and the overnight cues read through models measured on NIFTY since 2019, each with its out-of-sample record. Refreshed at about 08:15, 08:45 and 09:05 IST on trading days.</div></div></div>`;
+  if (!P) { app.innerHTML = head + card({ title: "The morning in plain words", body: `<p class="muted">No morning snapshot yet: the first one is written on the next trading morning at about 08:15 IST.</p>` }); return; }
+  const fresh = pmFresh(P), M = P.model || {}, gf = P.gift, cg = P.cue_gap, rg = P.range, r = P.regime || {};
+  const pc = (v, d = 2) => (fin(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(d)}%` : "—");
+  const tile = (k, v, sub = "") => `<div class="tile"><div class="k">${k}</div><div class="v num">${v}</div>${sub ? `<div class="muted small">${sub}</div>` : ""}</div>`;
+  const labels = P.cue_labels || {};
+  const india = { es: 1, nq: 1, n225: 1, hsi: 1, kospi: 1, usvix: -1, dxy: -1, brent: -1, inr: -1, ust: -1, gold: 0 };
+  const cueRows = Object.entries(P.cues || {}).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => {
+    const [lab, isPts] = labels[k] || [k, false];
+    const val = isPts ? `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)} pts` : pc(v);
+    const tone = (india[k] || 0) * Math.sign(v);
+    return `<tr><td>${esc(lab)}</td><td class="num"><span class="${tone > 0 ? "pos" : tone < 0 ? "neg" : ""}">${val}</span></td><td class="muted small" style="text-align:left">${india[k] > 0 ? "rises with India" : india[k] < 0 ? "a rise usually weighs on India" : "no usual link"}</td></tr>`;
+  }).join("");
+  const dir = (M.direction || []);
+  const dirRows = dir.map((x) => `<tr><td>${esc(x.label)}</td><td class="num">${x.corr_in >= 0 ? "+" : ""}${x.corr_in.toFixed(3)}</td><td class="num">${x.corr_out >= 0 ? "+" : ""}${x.corr_out.toFixed(3)}</td>
+    <td class="num">${pct(x.hit_out, 1)} <span class="muted small">n ${x.n_out}</span></td><td>${x.works ? `<span class="chip elevated">beat a coin flip</span>` : `<span class="muted small">coin flip (±${pct(x.coin_band, 0)})</span>`}</td></tr>`).join("");
+  const gm = M.gap_model, rm = M.range, gfill = M.gap_fill || {};
+  app.innerHTML = head + `<div class="grid g2">
+    ${card({ title: "The morning in plain words", cls: "span2", chip: fresh ? `<span class="chip">${esc(P.asof)}</span>` : `<span class="chip elevated">last snapshot: ${esc(P.asof)}</span>`,
+      body: `<ul class="story">${(P.lines || []).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>${fresh ? "" : `<p class="muted small" style="margin-top:8px">This is the last morning's snapshot; the next is written at about 08:15 IST on the next trading day.</p>`}` })}
+    ${card({ title: "Where NIFTY should open", body: `<div class="tiles">${tile("Yesterday's close", num(P.prev_close), P.prev_date || "")}
+        ${gf ? tile("GIFT NIFTY", num(gf.last), `at ${esc(gf.ts || "")}`) + tile("Implied open", num(gf.implied_open), pc(gf.implied_gap) + " after carry") : tile("GIFT NIFTY", "—", "not read this morning")}
+        ${cg ? tile("From overnight cues", pc(cg.gap), cg.open ? `about ${num(cg.open)}` : "") : ""}</div>
+        ${gm ? `<p class="muted small" style="margin-top:8px">The cue model (US futures, CBOE VIX, the dollar) called the gap's direction right ${pct(gm.sign_out, 0)} of the time out of sample (${pct(gm.sign_out_big, 0)} on its bigger calls; ${gm.n_out} sessions from ${esc(M.split)}). GIFT NIFTY is the market's own price for the open, so it leads when the two disagree.</p>` : ""}` })}
+    ${card({ title: "How big the day should be", body: rg ? `<div class="tiles">${tile("Typical day", `±${num(rg.typical_pts / 2)}`, `a high-low range near ${num(rg.typical_pts)} points`)}${tile("Quietest days", `under ${num(rg.small_pts)}`, "points high to low, 1 day in 10")}${tile("Biggest days", `over ${num(rg.big_pts)}`, "points high to low, 1 day in 10")}</div>
+        <p class="muted small" style="margin-top:8px">From the move the front options price for one day (${pct(rg.exp_move, 2)}), scaled by how NIFTY's real ranges have compared with it over two years: median ${rm ? rm.q50.toFixed(2) : "—"}×, and ${pct(rg.over_1_5, 0)} of days ran past 1.5×.</p>` : `<p class="muted">No priced move to read.</p>` })}
+    ${card({ title: "Overnight cues", hint: "the last session before India's open, against the one before; Asia: today so far", body: cueRows ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Market</th><th>Change</th><th>How it usually leans on India</th></tr></thead><tbody>${cueRows}</tbody></table></div>` : `<p class="muted">No cues were read this morning.</p>` })}
+    ${card({ title: "Regime and today's events", body: `<p><span class="chip ${r.kind === "stressed" ? "extreme" : r.kind === "calm" ? "" : "elevated"}">${esc(r.kind || "—")}</span> ${esc(r.why || "")}</p>
+        ${(P.events || []).length ? `<ul class="story">${P.events.map((e) => `<li>${e.time ? `<span class="muted small">${esc(e.time)} IST</span> ` : ""}${esc(e.text)}${e.impact === "High" ? ` <span class="chip elevated">high impact</span>` : ""}</li>`).join("")}</ul>` : `<p class="muted small">Nothing scheduled today in the calendar.</p>`}
+        ${P.fill ? `<p class="small" style="margin-top:8px">A ${P.fill.dir === "up" ? "gap up" : "gap down"} this size has traded back to the previous close the same day ${pct(P.fill.filled, 0)} of the time since 2019 (${P.fill.n} days)${fin(P.fill.filled_out) ? `, ${pct(P.fill.filled_out, 0)} since ${esc(M.split)} (${P.fill.n_out} days)` : ""}.</p>` : ""}` })}
+    ${card({ title: "Positioning at the last close", hint: "context, not a signal", cls: "span2", body: `<div class="tbl-wrap"><table class="tbl"><tbody>${(P.context || []).map((c) => `<tr><td>${esc(c.label)}</td><td class="num">${esc(c.value)}</td><td class="muted small" style="text-align:left">${esc(c.note || "")}</td></tr>`).join("")}</tbody></table></div>
+        <p class="muted small" style="margin-top:8px">These describe how the market is positioned. None of them has predicted the day's direction out of sample (the record below), so read them as the backdrop, not as a call.</p>` })}
+    ${card({ title: "What has predicted the day", hint: `fitted before ${esc(M.split || "")}, judged only after`, cls: "span2",
+      simple: dir.length ? `${dir.filter((x) => x.works).length} of ${dir.length} pre-market readings have predicted NIFTY's direction after the open better than a coin flip out of sample. The open itself is priced (GIFT, the cue model); the rest of the day is not.` : "",
+      body: `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Known before the open</th><th>Corr, before</th><th>Corr, after</th><th>Hit rate after, at its extremes</th><th>Verdict</th></tr></thead><tbody>${dirRows}</tbody></table></div>
+        <p class="muted small" style="margin-top:8px">Target: NIFTY's move from the open to the close. "Hit rate" bets the factor's own earlier sign when it sits in its top or bottom third; a coin flip scores 50% give or take the band shown. ${gfill.up ? `Big gaps (0.75% or more): up gaps filled the same day ${pct(gfill.up.filled, 0)} of the time since 2019${fin(gfill.up.filled_out) ? ` (${pct(gfill.up.filled_out, 0)} since ${esc(M.split)})` : ""}; down gaps ${gfill.down ? pct(gfill.down.filled, 0) : "—"}${gfill.down && fin(gfill.down.filled_out) ? ` (${pct(gfill.down.filled_out, 0)})` : ""}.` : ""}</p>` })}
+  </div>`;
+}
+// Market pulse: the morning's picture at the top until the close
+function premarketPulseCard(P) {
+  if (!pmFresh(P)) return "";
+  const hm = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(11, 16);
+  if (hm > "15:30") return "";
+  return card({ title: "Before the open", hint: `snapshot ${esc(P.asof)}`, cls: "span2", body: `<ul class="story">${(P.lines || []).slice(0, 3).map((l) => `<li>${esc(l)}</li>`).join("")}</ul><div style="margin-top:8px"><a class="small" href="#/premarket">The full pre-market picture →</a></div>` });
 }
 // ---------------------------------------------------------------- calendar & method
 async function pageCalendar(app, ov) {
@@ -1366,6 +1420,7 @@ async function route(opts = {}) {
     else if (parts[0] === "compare") await pageCompare(app, ov, parts[1], parts[2]);
     else if (parts[0] === "calendar") await pageCalendar(app, ov);
     else if (parts[0] === "news") await pageNews(app, ov, parts[1]);
+    else if (parts[0] === "premarket") await pagePremarket(app, ov);
     else if (parts[0] === "method") await pageMethod(app, ov);
     else await pagePulse(app, ov);
     modeNote(app);

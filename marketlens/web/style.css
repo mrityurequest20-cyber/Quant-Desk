@@ -250,3 +250,9 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .explain > p { margin: 0 0 4px; line-height: 1.5; color: var(--text-2); }
 .nl-badge { margin-bottom: 6px; }
 .nl-badge:empty { display: none; }
+
+/* Pre-market tiles */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.tile { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.tile .k { font-size: 11.5px; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; }
+.tile .v { font-size: 20px; font-weight: 600; margin: 2px 0; }

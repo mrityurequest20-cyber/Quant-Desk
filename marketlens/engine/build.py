@@ -840,6 +840,61 @@ def news_block(wh, news: Path | None, asof, out: Path, say=print) -> list[dict]:
         return []
 
 
+def _ord(p: float) -> str:
+    n = int(round(p * 100))
+    return f"{n}{'th' if 11 <= n % 100 <= 13 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
+def premarket_block(wh, data: dict, overview: dict, out: Path, say=print) -> None:
+    """The pre-market model (engine/premarket.py): the nightly study of NIFTY's gap, range and direction, and the
+    context the morning snapshot needs, written to premarket_model.json."""
+    try:
+        from . import premarket as PM
+        n = data.get("NIFTY")
+        pp = out / "panels" / "NIFTY.parquet"
+        if not n or not pp.exists():
+            return
+        panel = pd.read_parquet(pp)
+        nf = wh.spot("NIFTY")[["open", "high", "low", "close"]].astype(float)
+        g = wh.globals_()
+        if len(g):
+            g = g.assign(date=pd.to_datetime(g["date"]))
+        poi = wh._read("participant_oi")
+        if len(poi):
+            poi = poi.assign(date=pd.to_datetime(poi["date"]))
+        asof = pd.Timestamp(n["meta"]["asof"])
+        model = PM.study(nf, panel, g, poi, asof)
+        m, ex, gm = n["headline"]["metrics"], n.get("expiry") or {}, n.get("gamma") or {}
+        hol = set(pd.to_datetime(wh.holidays()["date"]).dt.date) if len(wh.holidays()) else set()
+        nxt = (asof + pd.offsets.BDay(1)).date()
+        while nxt in hol:
+            nxt = (pd.Timestamp(nxt) + pd.offsets.BDay(1)).date()
+        events = [{"text": i.get("text", ""), "time": i.get("time", ""), "impact": i.get("impact", ""), "type": i.get("type", "")}
+                  for i in overview.get("calendar", {}).get("items", []) if i.get("date") == str(nxt)]
+        rows = (overview.get("participants") or {}).get("rows", [])
+        fs = next((r for r in rows if r.get("who") == "FII" and r.get("metric") == "idx_fut_long_share"), None)
+        fl = (overview.get("flows") or {}).get("FII") or {}
+        iv_front = float(panel["iv_front"].dropna().iloc[-1]) if panel["iv_front"].notna().any() else None
+        ctx = {"date": str(asof.date()), "next_session": str(nxt), "close": m.get("spot"),
+               "exp_move": iv_front / math.sqrt(252) if iv_front else None,
+               "vix_rank": (overview.get("vix") or {}).get("p1y"),
+               "ivrv": (m["iv30"] - m["rv21"]) if m.get("iv30") is not None and m.get("rv21") is not None else None,
+               "events": events,
+               "context": [x for x in [
+                   fs and {"label": "FII index futures, share long", "value": f"{fs['now'] * 100:.0f}%", "note": f"{_ord(fs['pct1y'])} percentile of their year"},
+                   fl.get("last") is not None and {"label": "FII cash, last session", "value": f"{'bought' if fl['last'] >= 0 else 'sold'} ₹{abs(fl['last']):,.0f} cr", "note": f"20 sessions: {'net bought' if fl.get('sum20', 0) >= 0 else 'net sold'} ₹{abs(fl.get('sum20', 0)):,.0f} cr"},
+                   m.get("pcr") is not None and {"label": "Put-call ratio (open interest)", "value": f"{m['pcr']:.2f}", "note": f"{_ord(m.get('pcr_p') or 0)} percentile of its year"},
+                   ex.get("call_wall") and {"label": f"Walls for the {ex.get('expiry')} expiry", "value": f"puts {ex['put_wall']:,.0f} · calls {ex['call_wall']:,.0f}", "note": f"max pain {ex.get('max_pain', 0):,.0f}"},
+                   gm.get("net_total") is not None and {"label": "Hedgers' gamma", "value": "long (calming)" if gm["net_total"] >= 0 else "short (amplifying)", "note": f"flips near {gm['flip']:,.0f}" if gm.get("flip") else "no flip within ±5%"},
+                   m.get("buildup") and {"label": "NIFTY futures, last session", "value": str(m["buildup"]), "note": ""},
+               ] if x]}
+        (out / "premarket_model.json").write_text(json.dumps(clean({"model": model, "ctx": ctx}), separators=(",", ":")))
+        say(f"  premarket: gap model out-of-sample sign {model.get('gap_model', {}).get('sign_out', float('nan')):.0%}; "
+            f"direction factors that work out of sample: {sum(1 for x in model['direction'] if x['works'])} of {len(model['direction'])}")
+    except Exception as e:                          # extra: never stops the build
+        say(f"  premarket: FAILED {type(e).__name__}: {e}")
+
+
 def build(warehouse: Path, out: Path, symbols: list[str] | None = None, say=print, news: Path | None = None) -> dict:
     wh = Warehouse(warehouse)
     out.mkdir(parents=True, exist_ok=True)
@@ -893,6 +948,7 @@ def build(warehouse: Path, out: Path, symbols: list[str] | None = None, say=prin
     (out / "participants.json").write_text(json.dumps(clean({"series": overview["participants"].pop("series", {})}), separators=(",", ":")))
     (out / "live_base.json").write_text(json.dumps(clean(overview.pop("live_base")), separators=(",", ":")))
     (out / "overview.json").write_text(json.dumps(clean(overview), separators=(",", ":")))
+    premarket_block(wh, data, overview, out, say)
     # MCX commodities' public side: the international benchmarks they track (engine/commodities.py), own file
     try:
         from . import commodities as CMD
