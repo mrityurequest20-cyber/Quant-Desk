@@ -245,3 +245,6 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .explain ul + ul { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
 .explain-foot { margin: 8px 0 0; font-size: 11.5px; color: var(--text-3); }
 .explain-row { margin-top: 8px; }
+.explain h5 { margin: 10px 0 4px; font-size: 11.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); }
+.explain h5:first-child { margin-top: 0; }
+.explain > p { margin: 0 0 4px; line-height: 1.5; color: var(--text-2); }
