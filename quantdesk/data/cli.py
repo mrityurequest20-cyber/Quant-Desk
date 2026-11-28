@@ -59,7 +59,7 @@ def cmd_status(cfg, a):
     if a.release:
         from .warehouse import ReleaseStore
         store = ReleaseStore(a.release)
-        small = ("manifest_", "fii_dii_", "gift_nifty_", "corp_events_", "nse_holidays_")
+        small = ("manifest_", "fii_dii_", "gift_nifty_", "corp_events_", "nse_holidays_", "macro_events_", "global_daily_")
         names = [n for n in store.assets() if n.endswith(".parquet") and (a.all or n.startswith(small))]
         store.pull(wh.root, names)
     cov = wh.coverage()

@@ -17,6 +17,7 @@
     { id: "curve_inverted", on: true, label: "An index's front expiry dearer than 30 days by", pts: 0.02 },
     { id: "ban", on: true, label: "A watchlist stock in, or near, the F&O ban", near: 0.9 },
     { id: "mcx_move", on: true, label: "An MCX commodity moving more than its options priced", mult: 2 },
+    { id: "data_stale", on: true, label: "A data source behind: a warehouse table, or the site not rebuilt", behind: 2 },
   ];
   const MCX = ["CRUDEOIL", "NATURALGAS", "GOLD", "SILVER", "COPPER", "CRUDEOILM", "NATGASMINI", "GOLDM", "SILVERM"];
   const MAX_AGE = 120, OPT_MAX_AGE = 480;
@@ -34,6 +35,7 @@
       if ("mult" in d) r.mult = clamp(s.mult, 1, 10, d.mult);
       if ("pts" in d) r.pts = clamp(s.pts, 0.0, 0.2, d.pts);
       if ("near" in d) r.near = clamp(s.near, 0.5, 1, d.near);
+      if ("behind" in d) r.behind = Math.round(clamp(s.behind, 1, 10, d.behind));
       if ("scope" in d && ["indices", "all"].includes(s.scope)) r.scope = s.scope;
       return r;
     });
@@ -86,6 +88,16 @@
       const watch = new Set(((ov && ov.universe) || []).filter((u) => u.kind === "stock").map((u) => u.symbol));
       for (const s of ov.limits.ban || []) if (watch.has(s)) add("ban", s, ov.limits.ban_date || "ban", `${s} in the F&O ban`, `${s} is on NSE's F&O ban list for ${ov.limits.ban_date}: no fresh positions, only closing.`, "P2");
       for (const n of ov.limits.near || []) if (!n.in_ban && n.util >= R.ban.near) add("ban", n.symbol, "near", `${n.symbol} near the F&O ban`, `${n.symbol} open interest at ${pct(n.util, 0)} of its market-wide limit (ban at 95%).`);
+    }
+    // a data source that broke: in the evening window, once the day's build should have landed
+    if (opts.eod && R.data_stale.on && ov) {
+      const hhmm = new Date(nowMs + 5.5 * 3600e3).toISOString().slice(11, 16);
+      if (ov.asof && ov.asof < day && hhmm >= "22:00") add("data_stale", "site", ov.asof, "MarketLens not rebuilt today",
+        `The published site still shows data as of ${ov.asof}: the warehouse or the MarketLens build did not finish today. Check the Data warehouse and MarketLens runs.`, "P2");
+      for (const t of ((ov.health && ov.health.tables) || [])) {
+        if (Number.isFinite(t.behind) && t.behind >= R.data_stale.behind) add("data_stale", t.table, String(t.last), `${t.table} is ${t.behind} sessions behind`,
+          `The warehouse table ${t.table} last has ${t.last}, ${t.behind} sessions behind the site's as-of day (${ov.asof}): its source may have changed or stopped answering. Data health shows the rest.`, "P2");
+      }
     }
     if (opts.mcx && R.mcx_move.on) {
       for (const c of MCX) {
