@@ -7,6 +7,9 @@
     // ---------------- news: running situations ----------------
     [/^Not built yet/, "The News page before its history exists: the collection of NSE filings and headlines since 2019 is still running.",
       "Nothing to do: the page fills on the next site build after the collection is saved.", ""],
+    [/^Live headlines/, "The desk's news digest as it stands: the latest market headlines with their source, tone and impact, each tagged with the running situation it belongs to.",
+      "Newest first. A situation tag means the headline matches that situation's subjects; open the situation for its history and what markets did after past flare-ups.",
+      "Tone is a word-list reading of the headline, not a verdict; the digest refreshes about every ten minutes, so the newest story can be a few minutes old."],
     [/^In the news/, "The running situations (wars, trade disputes, rate cycles) with more stories this week than in a typical week of their past year.",
       "Flaring = far above its usual level, the kind of week past flare-ups were; active = above usual. Open one for its history and what markets did after past flare-ups.",
       "Story counts measure attention, not direction or importance: a busy news week can pass with no market move."],

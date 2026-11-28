@@ -659,6 +659,46 @@ function sparkBars(el, weekly) {
     xAxis: { type: "category", data: weekly.map((w) => w[0]), show: false }, yAxis: { type: "value", show: false },
     series: [{ type: "bar", data: weekly.map((w) => w[1]), itemStyle: { color: t.s1 }, barCategoryGap: "20%" }] });
 }
+// live headlines (newslive.js): painted into the page's slots whenever the poller has something new
+function newsLivePaint(N) {
+  const slot = $("#newsLive");
+  if (!slot || !window.MLNews) return;
+  const st = MLNews.state, only = slot.dataset.only || "";
+  let hasKey = false;
+  try { hasKey = !!localStorage.getItem("qd.livekey"); } catch (e) { hasKey = false; }
+  if (!hasKey) st.mode = "nokey";
+  if (st.mode === "nokey" || (st.mode === "init" && !st.digest)) {
+    slot.innerHTML = `<p class="muted small">${st.mode === "init" ? "Checking…" : `Live headlines need your live key on this device (the “Live: add key” button at the top; the same key the desk app uses).${st.err ? " " + esc(st.err) : ""} The daily cards below don't need it.`}</p>`;
+    return;
+  }
+  if (!st.digest) { slot.innerHTML = `<p class="muted small">No digest from the relay yet${st.err ? `: ${esc(st.err)}` : ""}.</p>`; return; }
+  const s = MLNews.summarize(st.digest, N.situations, Date.now());
+  const name = Object.fromEntries(N.situations.map((c) => [c.id, c.name]));
+  const hm = (ms) => new Date(ms).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" });
+  const dm = (ms) => new Date(ms).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+  const rows = (only ? s.rows.filter((r) => r.sits.includes(only)) : s.rows).slice(0, only ? 15 : 20);
+  const tone = (r) => { const w = MLNews.toneWord(r.tone); return w === "neutral" ? "" : `<span class="chip ${w === "negative" ? "extreme" : ""}">${w}</span>`; };
+  const age = st.storedAt ? Math.round((Date.now() - st.storedAt) / 60000) : null;
+  const today = only ? ((s.bySit[only] || {}).today || 0) : 0;
+  slot.innerHTML = `<p class="simple">${only ? `${today} headline${today === 1 ? "" : "s"} on ${esc(name[only] || only)} today in the desk's digest.`
+      : `${s.rows.length} headlines in the desk's digest; ${s.rows.filter((r) => r.sits.length).length} touch a running situation.`} The digest was refreshed ${age === null ? "—" : age < 1 ? "just now" : age + " min ago"}; this page checks every 30 seconds.</p>
+    ${rows.length ? `<ul class="story">${rows.map((r) => `<li><span class="muted small">${r.today ? hm(r.ms) : dm(r.ms) + " " + hm(r.ms)} · ${esc(r.source)}</span> ${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title)}
+      ${tone(r)}${r.impact === "high" ? ` <span class="chip elevated">high impact</span>` : ""}${!only && r.sits.length ? ` ${r.sits.map((id) => `<a class="chip" href="#/news/${id}">${esc(name[id] || id)}</a>`).join(" ")}` : ""}</li>`).join("")}</ul>`
+      : `<p class="muted small">No headline in the digest matches ${only ? "this situation" : "a running situation"} right now.</p>`}
+    ${!only && (s.events || []).length ? `<p class="small" style="margin-top:8px"><b>The desk's event watch:</b> ${s.events.map((e) => `${esc(String(e.type).replace(/_/g, " "))}${e.level === "high" ? " (high)" : ""}`).join(", ")}.</p>` : ""}
+    <p class="muted small" style="margin-top:6px">Tone is a word-list reading of each headline, not a verdict on the market.</p>`;
+  $$(".nl-badge").forEach((el) => {
+    const b = s.bySit[el.dataset.sit];
+    el.innerHTML = b && b.today ? `<span class="chip elevated">live: ${b.today} new today</span> <span class="small">${esc(b.latest.title)}</span>` : "";
+  });
+}
+function newsLiveStart(N) {
+  if (!window.MLNews) return;
+  if (!newsLiveStart.bound) { window.addEventListener("ml-news", () => { if (S.news) newsLivePaint(S.news); }); newsLiveStart.bound = true; }
+  newsLivePaint(N);
+  MLNews.start();
+  MLNews.poll();                          // a fresh read on arriving at the page, whatever the timer's phase
+}
 async function pageNews(app, ov, id) {
   $("#crumbs").textContent = "News";
   const N = await newsData();
@@ -666,14 +706,16 @@ async function pageNews(app, ov, id) {
   if (id) return pageSituation(app, N, id);
   const sits = N.situations.filter((c) => c.stories > 0 || c.brief), none = N.situations.filter((c) => !(c.stories > 0 || c.brief));
   app.innerHTML = `<div class="page-h"><div><h1>News: running situations</h1><div class="sub">Each situation's history as dated flare-ups, what markets did after them, and how active it is now. Measured from ${num(N.stories)} stories, as of ${N.asof}. Analysis written by Claude is marked as such.</div></div></div>
-    <div class="grid g2">${sits.map((c) => card({ title: `<a href="#/news/${c.id}">${esc(c.name)}</a>`, hint: esc(c.sides.join(" · ")), chip: heatChip(c.activity.heat),
+    <div class="grid g2">${card({ title: "Live headlines", hint: "the desk's news digest, checked every 30 seconds", cls: "span2", body: `<div id="newsLive"><div class="muted small">Loading…</div></div>` })}
+    ${sits.map((c) => card({ title: `<a href="#/news/${c.id}">${esc(c.name)}</a>`, hint: esc(c.sides.join(" · ")), chip: heatChip(c.activity.heat),
       simple: c.plain,
-      body: `${c.activity.weekly.some((w) => w[1] > 0) ? `<div class="chart" id="sp_${c.id}" style="height:54px"></div>` : ""}
+      body: `<div class="nl-badge" data-sit="${c.id}"></div>${c.activity.weekly.some((w) => w[1] > 0) ? `<div class="chart" id="sp_${c.id}" style="height:54px"></div>` : ""}
         <div class="muted small" style="margin-top:6px">${c.n_episodes} flare-up${c.n_episodes === 1 ? "" : "s"} on record${c.first ? ` since ${c.first}` : ""} · weekly stories, past year</div>
         ${c.latest.length ? `<ul class="story" style="margin-top:8px">${c.latest.slice(0, 2).map((h) => `<li><span class="muted small">${h.date}</span> ${esc(h.title)}</li>`).join("")}</ul>` : ""}
         <div style="margin-top:8px"><a class="small" href="#/news/${c.id}">${c.brief ? "History, sides, scenarios and the measured record →" : "History and the measured record →"}</a></div>` })).join("")}</div>
     ${none.length ? `<p class="muted small" style="margin-top:16px">Followed, with no stories in the record yet: ${none.map((c) => esc(c.name)).join(", ")}.</p>` : ""}`;
   sits.forEach((c) => { const el = $(`#sp_${c.id}`); if (el) sparkBars(el, c.activity.weekly); });
+  newsLiveStart(N);
 }
 function pageSituation(app, N, id) {
   const c = N.situations.find((x) => x.id === id);
@@ -695,6 +737,7 @@ function pageSituation(app, N, id) {
     <div class="grid g2">
     ${card({ title: "Where it stands", cls: "span2", simple: c.plain,
       body: b ? writ(`<p>${esc(b.summary)}</p>${b.current_state ? `<p><b>Phase:</b> ${esc(b.current_state.phase)} · <b>What changed:</b> ${esc(b.current_state.what_changed)}</p>` : ""}`) : `<p class="muted small">No written brief for this situation yet: the measured record below is complete without it.</p>` })}
+    ${card({ title: "Live headlines on this situation", hint: "the desk's news digest, checked every 30 seconds", cls: "span2", body: `<div id="newsLive" data-only="${c.id}"><div class="muted small">Loading…</div></div>` })}
     ${card({ title: "How much it is in the news", hint: "stories a week, past year", body: `<div class="chart" id="nwk" style="height:200px"></div>`,
       simple: `${c.activity.last7} stories in the past week; a typical week has about ${c.activity.typical7.toFixed(0)}.` })}
     ${b && (b.ladder || []).length ? card({ title: "The escalation ladder", hint: "today's rung highlighted", body: writ(`<ol class="ladder">${b.ladder.map((r, i) => `<li class="${i === b.current_state?.ladder_rung ? "on" : ""}">${esc(r)}</li>`).join("")}</ol>`) })
@@ -717,6 +760,7 @@ function pageSituation(app, N, id) {
     ${card({ title: "What to watch", body: writ(`<ul class="story">${(b.watch || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>${(b.caveats || []).length ? `<p class="small"><b>Caveats:</b> ${b.caveats.map(esc).join(" ")}</p>` : ""}`) })}
     ${card({ title: "Latest headlines", cls: "span2", body: c.latest.length ? `<ul class="story">${c.latest.map((h) => `<li><span class="muted small">${h.date}</span> ${esc(h.title)}</li>`).join("")}</ul>` : `<p class="muted">Nothing in the past month.</p>` })}` : ""}
     </div>`;
+  newsLiveStart(N);
   const w = c.activity.weekly;
   chart("#nwk", { xAxis: axisX(w.map((x) => x[0]), t, { boundaryGap: true }), yAxis: axisY(t, (v) => v, { scale: false, minInterval: 1 }),
     series: [{ name: "Stories", type: "bar", data: w.map((x) => x[1]), itemStyle: { color: t.s1 } }] });

@@ -174,6 +174,7 @@ def build(stories: pd.DataFrame, macro: dict, india: dict, closes: dict, briefs:
         b = (briefs or {}).get(sid)
         cards.append({
             "id": sid.split(":", 1)[1].lower(), "sid": sid, "name": spec["name"], "sides": spec["sides"],
+            "re": spec["re"],                       # the live feed (web/newslive.js) matches headlines with this, as assign() does
             "baskets": [BASKET_LABEL.get(k, k) for k in spec["baskets"]],
             "stories": int(len(t)), "first": sit["first"] if sit else None, "last": sit["last"] if sit else None,
             "activity": act, "n_episodes": len(eps), "plain": plain(spec["name"], eps, rates, act),
