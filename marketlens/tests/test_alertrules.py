@@ -18,10 +18,11 @@ def js(code: str):
 
 
 def test_saved_rules_are_merged_on_the_defaults_and_kept_in_range():
-    r = js("console.log(JSON.stringify(A.mergeRules([{id:'big_move', on:false, mult:99}, {id:'iv_extreme', hi:0.2}, {id:'bogus'}])))")
+    r = js("console.log(JSON.stringify(A.mergeRules([{id:'big_move', on:false, mult:99}, {id:'iv_extreme', hi:0.2}, {id:'bogus'}, {id:'data_stale', behind:0.2}])))")
     by = {x["id"]: x for x in r}
-    assert set(by) == {"iv_extreme", "big_move", "gamma_flip", "curve_inverted", "ban", "mcx_move"}
+    assert set(by) == {"iv_extreme", "big_move", "gamma_flip", "curve_inverted", "ban", "mcx_move", "data_stale"}
     assert by["big_move"]["on"] is False and by["big_move"]["mult"] == 10 and by["iv_extreme"]["hi"] == 0.5
+    assert by["data_stale"]["on"] is True and by["data_stale"]["behind"] == 1               # whole sessions, at least one
 
 
 def test_ban_rules_fire_for_watchlist_stocks_only_at_end_of_day():
