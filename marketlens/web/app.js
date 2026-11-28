@@ -813,7 +813,8 @@ function pageSituation(app, N, id) {
     ${card({ title: "Latest headlines", cls: "span2", body: c.latest.length ? `<ul class="story">${c.latest.map((h) => `<li><span class="muted small">${h.date}</span> ${esc(h.title)}</li>`).join("")}</ul>` : `<p class="muted">Nothing in the past month.</p>` })}` : ""}
     </div>`;
   newsLiveStart(N);
-  const w = c.activity.weekly;
+  const w = (c.activity && c.activity.weekly) || [];
+  if (!w.some((x) => x[1] > 0)) { const el = $("#nwk"); if (el) el.outerHTML = `<p class="muted">No stories matched this situation in the past year of the feed.</p>`; return; }
   chart("#nwk", { xAxis: axisX(w.map((x) => x[0]), t, { boundaryGap: true }), yAxis: axisY(t, (v) => v, { scale: false, minInterval: 1 }),
     series: [{ name: "Stories", type: "bar", data: w.map((x) => x[1]), itemStyle: { color: t.s1 } }] });
 }
@@ -950,7 +951,7 @@ async function pageTrack(app, ov) {
   const by = Object.fromEntries((T.nifty.claims || []).map((c) => [c.id, c]));
   const vc = (c) => { const [cls, lab] = V[c.verdict] || ["muted", c.verdict]; return `<span class="${cls}"><b>${lab}</b></span>`; };
   const rows = T.all.claims.map((c) => { const n = by[c.id];
-    return `<tr><td><b>${esc(c.reading)}</b><div class="muted small">${esc(c.test)}</div></td>
+    return `<tr><td style="white-space:normal;min-width:200px"><b>${esc(c.reading)}</b><div class="muted small">${esc(c.test)}</div></td>
       <td class="num">${pct(c.share, 0)}<div class="muted small">vs ${pct(c.base, 0)} ${esc(c.base_label || "")}</div></td>
       <td class="num">${num(c.n)}</td><td>${vc(c)}</td>
       <td class="num">${n ? `${pct(n.share, 0)}<div class="small">${vc(n)}</div>` : "—"}</td></tr>`; }).join("");

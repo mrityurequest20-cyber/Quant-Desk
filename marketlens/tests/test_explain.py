@@ -105,3 +105,28 @@ def test_live_charts_read_their_own_minute_data():
     add = run("liveOi", {"yAxis": [{"type": "category", "data": ["25,000", "25,500", "26,000"]}], "series": [
         {"name": "Calls added", "data": [10, 50, 900]}, {"name": "Puts added", "data": [800, 20, -30]}]})
     assert "the most calls were added at 26,000" in add["now"][0] and "the most puts added at 25,000" in add["now"][0]
+
+
+def test_news_coverage_reads_counts_and_says_so_when_there_are_none():
+    xs = [f"2026-{m:02d}-01" for m in range(1, 13)]
+    lines = now("nwk", {"xAxis": [{"type": "category", "data": xs}], "series": [{"type": "bar", "data": [0, 1, 2, 2, 0, 1, 2, 3, 2, 1, 2, 14]}]})
+    assert "has 14 stories, against 2 the week before; a typical week this year had 2" in lines[0] and "2 of 12 weeks had none" in lines[1]
+    assert now("nwk", {"xAxis": [{"type": "category", "data": xs}], "series": [{"type": "bar", "data": [0] * 12}]}) == ["No stories about this situation in the past year."]
+
+
+def test_term_structure_with_one_or_no_expiry_says_why_there_is_no_curve():
+    one = now("term", {"series": [{"name": "Today", "data": [[33, 0.188]]}]})
+    assert one[0].startswith("Only one expiry is listed here (33 days), priced at 18.8%")
+    assert now("term", {"series": [{"name": "Today", "data": []}]})[0].startswith("No expiry had usable option prices")
+
+
+def test_a_narrow_smile_is_reported_as_too_narrow_not_left_blank():
+    pts = [[-0.02, 0.21], [-0.01, 0.2], [0.0, 0.19], [0.01, 0.2], [0.02, 0.21]]
+    lines = now("smile", {"series": [{"name": "2026-12-29", "data": pts}]})
+    assert "At the price IV is 19.0%" in lines[0] and "too narrow" in lines[0]
+
+
+def test_callouts_flow_as_text_not_as_a_flex_row():
+    css = (WEB / "style.css").read_text()
+    rule = css[css.index(".callout {"):].split("}")[0]
+    assert "display: flex" not in rule                                     # a flex callout lays every word run side by side
