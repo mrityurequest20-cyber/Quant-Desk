@@ -895,6 +895,30 @@ def premarket_block(wh, data: dict, overview: dict, out: Path, say=print) -> Non
         say(f"  premarket: FAILED {type(e).__name__}: {e}")
 
 
+def trackrecord_block(out: Path, say=print) -> None:
+    """The track record (engine/trackrecord.py): each reading the app prints, checked on sessions after the split only,
+    pooled over every instrument and for NIFTY alone, plus the pre-market model's own record. Written to trackrecord.json."""
+    try:
+        from . import trackrecord as TR
+        pd_ = out / "panels"
+        panels = {f.stem: pd.read_parquet(f) for f in sorted(pd_.glob("*.parquet"))} if pd_.exists() else {}
+        if not panels:
+            return
+        pm = {}
+        pmf = out / "premarket_model.json"
+        if pmf.exists():
+            m = json.loads(pmf.read_text()).get("model") or {}
+            g, dirs = m.get("gap_model") or {}, m.get("direction") or []
+            pm = {"since": m.get("split"), "gap_sign": g.get("sign_out"), "gap_sign_big": g.get("sign_out_big"), "gap_n": g.get("n_out"),
+                  "range_q50": (m.get("range") or {}).get("q50"), "range_n": (m.get("range") or {}).get("n"),
+                  "direction_tested": len(dirs), "direction_works": sum(1 for d in dirs if d.get("works"))}
+        res = {"all": TR.study(panels), "nifty": TR.nifty_only(panels), "premarket": pm}
+        (out / "trackrecord.json").write_text(json.dumps(clean(res), separators=(",", ":")))
+        say(f"track record: {len(res['all']['claims'])} claims over {res['all'].get('instruments', 0)} instruments")
+    except Exception as e:                                       # a study must never stop the site from building
+        say(f"track record skipped: {type(e).__name__}: {e}")
+
+
 def build(warehouse: Path, out: Path, symbols: list[str] | None = None, say=print, news: Path | None = None) -> dict:
     wh = Warehouse(warehouse)
     out.mkdir(parents=True, exist_ok=True)
@@ -949,6 +973,7 @@ def build(warehouse: Path, out: Path, symbols: list[str] | None = None, say=prin
     (out / "live_base.json").write_text(json.dumps(clean(overview.pop("live_base")), separators=(",", ":")))
     (out / "overview.json").write_text(json.dumps(clean(overview), separators=(",", ":")))
     premarket_block(wh, data, overview, out, say)
+    trackrecord_block(out, say)
     # MCX commodities' public side: the international benchmarks they track (engine/commodities.py), own file
     try:
         from . import commodities as CMD

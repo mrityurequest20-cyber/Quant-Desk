@@ -568,6 +568,29 @@
     return R(r.now, r.means, r.watch);
   };
 
+  E.payoff = (o) => {                              // the Strategy lab's payoff chart
+    const xs = (xcat(o) || []).map(Number), ex = series(o, "At expiry"), td = series(o, "Today");
+    if (!ex || !ex.length) return R();
+    let hi = 0, lo = 0; ex.forEach((v, i) => { if (v > ex[hi]) hi = i; if (v < ex[lo]) lo = i; });
+    const ml = (((o.series || [])[0] || {}).markLine || {}).data || [];
+    const fi = ml.map((d) => d && d.xAxis).find((v) => Number.isInteger(v));
+    const mid = Number.isInteger(fi) ? fi : Math.floor(xs.length / 2), be = [];
+    for (let i = 1; i < ex.length; i++) if ((ex[i - 1] < 0) !== (ex[i] < 0)) be.push(xs[i]);
+    const endsUp = ex[ex.length - 1] > ex[ex.length - 2] + 1e-6, endsDn = ex[0] > ex[1] + 1e-6;
+    return R([
+      `At expiry this structure makes the most, about ₹${num(ex[hi])}, near ${num(xs[hi])}, and loses the most, about ₹${num(-ex[lo])}, near ${num(xs[lo])} (within the range drawn).`,
+      be.length ? `It breaks even near ${be.map((b) => num(b)).join(" and ")}.` : "It does not cross zero in the range drawn.",
+      td && fin(td[hi]) ? `Valued today (dashed) it would show ₹${num(td[hi])} at that best price: the gap to the expiry line is time value still in the options, which runs off as expiry nears.` : "",
+    ], [
+      ex[mid] > ex[0] && ex[mid] > ex[ex.length - 1] ? "It profits when the price stays near the middle: a bet that the market moves less than the options price in." :
+        ex[mid] < ex[0] && ex[mid] < ex[ex.length - 1] ? "It profits when the price moves far either way: a bet that the market moves more than the options price in." :
+        ex[ex.length - 1] > ex[0] ? "It profits as the price rises: a directional view up." : "It profits as the price falls: a directional view down.",
+      endsUp || endsDn ? "One end keeps rising in the drawn range: the gain there is open-ended." : "",
+      ex[lo] < 0 && (ex[0] === ex[lo] || ex[ex.length - 1] === ex[lo]) ? "Its worst case is at an edge of the range: if a sold option is uncovered the loss keeps growing past it." : "",
+    ], ["Theta and vega in the tiles above: they say what one day and one vol point do before expiry.",
+      "These are model prices from the close; a real fill pays the spread, and costs come on top."]);
+  };
+
   E.liveIntra = (o) => {
     const xs = xcat(o), st = series(o, "Straddle"), iv = series(o, "Implied vol");
     const s = stats(st, 0, (st || []).length - 1), v = stats(iv, 0, (iv || []).length - 1);

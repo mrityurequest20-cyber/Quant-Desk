@@ -256,3 +256,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .tile { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .tile .k { font-size: 11.5px; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; }
 .tile .v { font-size: 20px; font-weight: 600; margin: 2px 0; }
+
+/* Strategy lab */
+.strat-ctl { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.strat-ctl select, .tbl select, .tbl input[type=number] { padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
