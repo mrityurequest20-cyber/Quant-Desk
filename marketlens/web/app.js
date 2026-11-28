@@ -57,7 +57,7 @@ function chart(el, opt) {
   };
   if (opt.xAxis && opt.xAxis.name && !opt.grid) base.grid = { ...base.grid, bottom: 44 };     // room for a named x axis ("days to expiry")
   S.charts.push(c);
-  try { c.setOption(Object.assign(base, opt)); }
+  try { c.setOption(Object.assign(base, opt)); if (window.Explain) Explain.attach(el, c); }
   catch (e) { console.error("chart " + (el.id || "?") + ": " + e.message); el.innerHTML = `<div class="muted small" style="padding:20px">This chart could not be drawn.</div>`; }
   return c;
 }
