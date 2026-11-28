@@ -555,6 +555,19 @@
       [s.last / s.hi > 0.97 ? "Trading close to the top of its range." : s.last / s.lo < 1.03 ? "Trading close to the bottom of its range." : "Trading inside its range."], []) : R();
   };
 
+  E.mcxh = (o) => {                                // MCX daily history (private, from Fyers)
+    const r = E.spark(o);
+    if (!r.now.length) return r;
+    const xs = xcat(o), [a, b] = window_(o), v = series(o, 0);
+    const lr = []; for (let i = Math.max(a + 1, b - 20); i <= b; i++) if (fin(v[i]) && fin(v[i - 1])) lr.push(Math.log(v[i] / v[i - 1]));
+    const m = lr.reduce((x, y) => x + y, 0) / (lr.length || 1);
+    const rv = lr.length > 9 ? Math.sqrt(lr.reduce((x, y) => x + (y - m) ** 2, 0) / (lr.length - 1) * 252) : null;
+    if (fin(rv)) r.now.push(`Over the last 21 sessions shown it moved like ${pct(rv)} a year: a typical day of about ${(rv / 16 * 100).toFixed(2)}%.`);
+    r.means.push("A continuous future joins each expiring contract to the next, so a small step can appear at a roll; the trend and the size of moves are what to read.");
+    r.watch.push("Compare the realised move here with what the live options price (the live panel above): options well above recent movement are dear.");
+    return R(r.now, r.means, r.watch);
+  };
+
   E.liveIntra = (o) => {
     const xs = xcat(o), st = series(o, "Straddle"), iv = series(o, "Implied vol");
     const s = stats(st, 0, (st || []).length - 1), v = stats(iv, 0, (iv || []).length - 1);

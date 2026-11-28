@@ -140,6 +140,9 @@
     [/^Glossary/, "Short definitions of every term the app uses.", "", ""],
     [/^Where the data comes from/, "The sources behind every number.", "", ""],
     // ---------------- commodities ----------------
+    [/^MCX price history/, "Each MCX commodity's daily closes, from your Fyers feed: the continuous future, with its recent changes, realised volatility and 52-week range.",
+      "Pick a commodity. The tiles give the moves over 1, 3 and 12 months and how lively the last month was against its year; scroll the chart to zoom.",
+      "Licensed data, shown only on your devices. A continuous series can show a small step where one contract rolled into the next."],
     [/^The benchmarks MCX tracks/, "The international prices MCX contracts follow (Brent, gold, silver, copper, gas) with how much each has moved and the import-parity value in rupees.",
       "MCX prices are roughly the global price × USD/INR (+ duties): when MCX moves and the benchmark doesn't, it is the rupee or local demand.",
       "Benchmarks are from Yahoo, not an exchange; they close at different hours from MCX."],

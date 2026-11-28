@@ -597,6 +597,7 @@ async function pageCommodities(app, ov) {
   const label = { "CL=F": "WTI crude", "NG=F": "Henry Hub gas", "GC=F": "COMEX gold", "SI=F": "COMEX silver", "HG=F": "COMEX copper" };
   app.innerHTML = `<div class="page-h"><div><h1>Commodities (MCX)</h1><div class="sub">Live MCX futures and options from your feeds (9:00–23:30 IST, private), and the international benchmark each contract tracks${C.asof ? ` · benchmarks as of ${C.asof}` : ""}</div></div></div>
     ${liveSlot({ kind: "commodities", ov, C })}
+    <div class="grid g2" style="margin-top:16px">${card({ title: "MCX price history", hint: "daily, continuous future · private, from your Fyers feed", cls: "span2", body: `<div id="mcxHist"><div class="muted small">Loading…</div></div>` })}</div>
     ${names.length ? `<div class="grid g2" style="margin-top:16px">
       ${card({ title: "The benchmarks MCX tracks", hint: "realised vol and import parity", cls: "span2",
         simple: "MCX contracts follow international prices converted into rupees. Import parity is the benchmark in the MCX contract's own unit at today's dollar rate, before duties and local premiums; the live panel above sets the MCX future against it.",
@@ -618,6 +619,55 @@ async function pageCommodities(app, ov) {
       xAxis: axisX(x.date, t), yAxis: axisY(t, fmtPct(0)), series: [line("Realised vol", x.v, t.s1, { areaStyle: { color: t.s1, opacity: .08 } })] });
   });
   if (window.MLLive) MLLive.mcxCharts();
+  mcxHistLoad();
+}
+// MCX daily history (quantdesk/data/fyers_history.py -> the relay's /live/mcxhist): licensed, so read only with the owner's key
+function mcxHistStats(rows) {
+  const c = rows.map((r) => r[4]), n = c.length;
+  if (n < 2) return null;
+  const back = (k) => (n > k ? c[n - 1] / c[n - 1 - k] - 1 : null);
+  const lr = c.slice(1).map((v, i) => Math.log(v / c[i]));
+  const rv = (a) => { if (a.length < 10) return null; const m = a.reduce((x, y) => x + y, 0) / a.length; return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / (a.length - 1) * 252); };
+  const rv21 = rv(lr.slice(-21));
+  const hist = []; for (let i = 21; i <= lr.length; i++) hist.push(rv(lr.slice(i - 21, i)));
+  const yr = hist.slice(-252).filter((x) => x !== null);
+  const rank = rv21 !== null && yr.length > 20 ? yr.filter((x) => x < rv21).length / (yr.length - 1) : null;
+  const w = rows.slice(-252), hi = Math.max(...w.map((r) => r[2])), lo = Math.min(...w.map((r) => r[3]));
+  return { last: c[n - 1], date: rows[n - 1][0], first: rows[0][0], n, m1: back(21), m3: back(63), y1: back(252), rv21, rank, hi, lo };
+}
+async function mcxHistLoad(pick) {
+  const slot = $("#mcxHist");
+  if (!slot) return;
+  let k = "";
+  try { k = localStorage.getItem("qd.livekey") || ""; } catch (e) { k = ""; }
+  if (!k) { slot.innerHTML = `<p class="muted small">MCX history is licensed data from your Fyers feed, so it is shown only on your devices: add your live key (the “Live: add key” button at the top).</p>`; return; }
+  const get = async (q) => { const r = await fetch("/live/mcxhist" + q, { headers: { Authorization: "Bearer " + k }, cache: "no-store" }); if (!r.ok) throw new Error("the relay answered " + r.status); return r.json(); };
+  try {
+    if (!S.mcxhNames) S.mcxhNames = Object.keys((await get("")).names || {}).sort();
+    const names = S.mcxhNames;
+    if (!names.length) { slot.innerHTML = `<p class="muted small">Collecting: the Fyers job sends each commodity's daily history every MCX morning; the full history back to 2019 fills in over about a week.</p>`; return; }
+    const sel = pick || S.mcxh || (names.includes("CRUDEOIL") ? "CRUDEOIL" : names[0]);
+    S.mcxh = sel;
+    S.mcxhRows = S.mcxhRows || {};
+    if (!S.mcxhRows[sel]) S.mcxhRows[sel] = (await get("?name=" + encodeURIComponent(sel))).rows || [];
+    const rows = S.mcxhRows[sel], st = mcxHistStats(rows);
+    const tile = (k2, v, sub = "") => `<div class="tile"><div class="k">${k2}</div><div class="v num">${v}</div>${sub ? `<div class="muted small">${sub}</div>` : ""}</div>`;
+    const ch = (v) => (fin(v) ? `<span class="${v >= 0 ? "pos" : "neg"}">${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(1)}%</span>` : "—");
+    slot.innerHTML = `<div class="seg" id="mcxhSeg" style="margin-bottom:10px">${names.map((x) => `<button data-n="${x}" class="${x === sel ? "on" : ""}">${x}</button>`).join("")}</div>
+      ${st ? `<div class="tiles">${tile("Last close", num(st.last, st.last > 1000 ? 0 : 2), st.date)}${tile("1 month", ch(st.m1))}${tile("3 months", ch(st.m3))}${tile("1 year", ch(st.y1))}
+        ${tile("Realised vol, 21 days", fin(st.rv21) ? pct(st.rv21, 1) : "—", fin(st.rank) ? `${ord(st.rank)} percentile of its year` : "")}${tile("52-week high–low", `${num(st.lo, 0)}–${num(st.hi, 0)}`, `intraday extremes; last close ${pct(st.last / st.hi - 1, 1)} from the high`)}</div>
+        <div class="chart" id="mcxh" style="height:280px;margin-top:12px"></div>
+        <p class="muted small" style="margin-top:6px">${st.n} sessions since ${st.first}: Fyers' continuous future (the contracts joined at each expiry). Shown only on your devices; never published.</p>`
+        : `<p class="muted small">Too little history for ${esc(sel)} yet.</p>`}`;
+    $$("#mcxhSeg button").forEach((b) => b.onclick = () => mcxHistLoad(b.dataset.n));
+    if (st) {
+      const t = theme();
+      chart("#mcxh", { xAxis: axisX(rows.map((r) => r[0]), t), yAxis: axisY(t, (v) => num(v)), dataZoom: [{ type: "inside", startValue: Math.max(0, rows.length - 252) }],
+        series: [line(sel, rows.map((r) => r[4]), t.s1, { areaStyle: { color: t.s1, opacity: .06 } })] });
+    }
+  } catch (e) {
+    slot.innerHTML = `<p class="muted small">Could not read the history: ${esc(String(e.message || e))}.</p>`;
+  }
 }
 
 // ---- implied against realised correlation (engine/dispersion.py) ----

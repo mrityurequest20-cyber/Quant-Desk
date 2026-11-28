@@ -178,6 +178,8 @@ def register(sub):
     x.add_argument("--metrics", help="write the run's counts (no price, no token) here as JSON")
     x.add_argument("--check", action="store_true", help="one round with today's token, sending nothing: proves the login and the data (counts only)")
     x.set_defaults(fn=cmd_fyers_feed)
+    x = ss.add_parser("fyers-history", help="Fyers: MCX daily candles (continuous futures) to the PRIVATE live relay for MarketLens; a few calls a commodity a day")
+    x.set_defaults(fn=cmd_fyers_history)
     x = ss.add_parser("angel-feed", help="Angel One: currency near-month futures (price, five-level book, OI) to the private live relay every 5 s until --until (IST) or 17:05, "
                                          "as feed 'a'. Market data only, nothing written to disk; env ANGEL_API_KEY, ANGEL_DATA_TOKEN, LIVE_URL, LIVE_INGEST_TOKEN (docs/FEEDS.md)")
     x.add_argument("--until", default="23:58", help="HH:MM IST")
@@ -346,6 +348,30 @@ def cmd_kite_record(cfg, a):
         print(f"::warning::kite-record: no usable session today ({type(exc).__name__}); nothing recorded")      # a token that decrypts but is no longer valid (the daily workflow was not run), an API refusal, the network: a clean exit
         return
     print(f"kite-record: {rep['day']}: {rep['ticks']:,} ticks in {rep['parts']} parts, instruments {sorted(rep['tokens'])}")
+
+
+def cmd_fyers_history(cfg, a):
+    """MCX daily history to the private relay (fyers_history.py). Never fails the job: a problem is said and the feed goes on."""
+    import datetime as _dt
+    import json as _json
+
+    from . import fyers_feed as F
+    from . import fyers_history as FH
+    today = _dt.datetime.now(F.IST).date()
+    if today >= F.AUTHORITY_ENDS:
+        print("fyers-history: the owner's Fyers data authority has ended (docs/AUTONOMY.md); nothing fetched")
+        return
+    app_id, token = (os.environ.get("FYERS_APP_ID") or "").strip(), (os.environ.get("FYERS_DATA_TOKEN") or "").strip()
+    url, ingest = (os.environ.get("LIVE_URL") or "").strip(), (os.environ.get("LIVE_INGEST_TOKEN") or "").strip()
+    if not (app_id and token and url and ingest):
+        print("fyers-history: no Fyers token or no live relay configured; nothing fetched")
+        return
+    contracts, notes = F.load_contracts(segments=("mcx",))
+    names = F.near_futures(contracts, today)
+    symbols = {n.split("-")[0]: c["ticker"] for n, c in names.items() if n.endswith("-MCX")}
+    api = F.FyersData(app_id, token, plan=cfg.get("feeds.fyers_plan"))
+    rep = FH.run(api, symbols, url, ingest, today)
+    print(_json.dumps({**rep, "notes": notes}))
 
 
 def cmd_fyers_feed(cfg, a):
