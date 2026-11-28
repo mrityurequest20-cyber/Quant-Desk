@@ -50,40 +50,42 @@ INDIA = {"NIFTY": ("NIFTY", "ret"), "BANKNIFTY": ("BANKNIFTY", "ret"), "INDIAVIX
 
 SITUATIONS = {
     "SIT:IRAN_US_ISRAEL": {"name": "US / Israel - Iran", "sides": ["United States", "Israel", "Iran"],
-                           "re": r"\biran|tehran|hormuz|irgc|khamenei|hezbollah",
+                           "re": r"\biran|tehran|hormuz|irgc|khamenei|hezbollah|\bhamas\b|\bgaza\b|israel.{0,40}(strike|attack|missile|war)",
                            "baskets": ["oil_marketing", "upstream_oil_gas", "paints", "airlines", "defence", "gold_finance"]},
     "SIT:RUSSIA_UKRAINE": {"name": "Russia - Ukraine", "sides": ["Russia", "Ukraine", "NATO / West"],
-                           "re": r"\bukrain|kyiv|kremlin|putin|zelensk", "baskets": ["oil_marketing", "upstream_oil_gas", "metals", "defence", "fmcg"]},
+                           "re": r"\bukrain|kyiv|kremlin|putin|zelensk|russia.{0,40}(sanction|invasion|invade|war\b|troops|price cap)", "baskets": ["oil_marketing", "upstream_oil_gas", "metals", "defence", "fmcg"]},
     "SIT:CHINA_TAIWAN_US": {"name": "US - China, Taiwan", "sides": ["United States", "China", "Taiwan"],
-                            "re": r"taiwan|beijing.*(us|washington)|us-china|china.*(chip|export curb)", "baskets": ["it_services", "metals", "autos"]},
+                            "re": r"taiwan|south china sea|\bus-china|\bu\.s\.-china|china-us\b|(washington|biden|trump|\bu\.s\.).{0,50}(china|beijing|chinese)|(china|beijing|chinese).{0,50}(washington|biden|trump|\bu\.s\.|tariff|sanction|chip|export curb|entity list)", "baskets": ["it_services", "metals", "autos"]},
     "SIT:RED_SEA_SHIPPING": {"name": "Red Sea and shipping lanes", "sides": ["Houthis", "US-led navies", "shippers"],
-                             "re": r"red sea|houthi|suez|bab.el.mandeb|shipping (disrupt|attack)", "baskets": ["ports_logistics", "oil_marketing", "pharma"]},
-    "SIT:OPEC": {"name": "OPEC+ supply", "sides": ["Saudi Arabia", "Russia", "other OPEC+"], "re": r"\bopec",
+                             "re": r"^(?!.*(fashion|film festival|resort|tourism|diving|coral|swimsuit|marathon))(.*(red sea|houthi|suez|bab.el.mandeb|shipping (disrupt|attack)))", "baskets": ["ports_logistics", "oil_marketing", "pharma"]},
+    "SIT:OPEC": {"name": "OPEC+ supply", "sides": ["Saudi Arabia", "Russia", "other OPEC+"], "re": r"\bopec|saudi.{0,40}(oil output|output cut|production cut|oil supply)|oil (output|production) cuts?\b",
                  "baskets": ["oil_marketing", "upstream_oil_gas", "paints", "airlines"]},
     "SIT:US_TARIFFS_INDIA": {"name": "US tariffs and trade with India", "sides": ["United States", "India"],
-                             "re": r"tariff|trade deal|trade talks|section 301", "baskets": ["it_services", "pharma", "autos", "metals"]},
-    "SIT:INDIA_PAKISTAN": {"name": "India - Pakistan", "sides": ["India", "Pakistan"], "re": r"pakistan|\bloc\b|pulwama|balakot|pahalgam",
+                             "re": r"^(?!.*(call tariff|data tariff|mobile tariff|telecom|jio|airtel|vodafone|electricity tariff|power tariff|tariff hike))(.*((\bus\b|\bu\.s\.|trump|washington|american|biden).{0,60}(tariff|trade deal|trade talks|trade war|duties)|(tariff|trade deal|trade talks|trade war|duties).{0,60}(\bus\b|\bu\.s\.|trump|washington|american|biden|india)|section 301|india.{0,40}(tariff|trade deal)))", "baskets": ["it_services", "pharma", "autos", "metals"]},
+    "SIT:INDIA_PAKISTAN": {"name": "India - Pakistan", "sides": ["India", "Pakistan"], "re": r"^(?!.*(cricket|\bt20\b|world cup|\bodi\b|\btest match|asia cup|highlights|playing xi|babar|kabaddi|hockey|squad|live score|live streaming|telecast|मैच|\bmatch\b|gold rate))(.*(pulwama|balakot|pahalgam|operation sindoor|\bloc\b(?!-)|india-pak|indo-pak|(india|indian|delhi|modi|new delhi).{0,60}pakistan|pakistan.{0,60}(india|indian|delhi|modi|kashmir|terror|border|army|military|strike|missile|drone)))",
                            "baskets": ["defence", "psu_banks"]},
-    "SIT:INDIA_CHINA_BORDER": {"name": "India - China border", "sides": ["India", "China"], "re": r"\blac\b|galwan|ladakh|arunachal.*china",
+    "SIT:INDIA_CHINA_BORDER": {"name": "India - China border", "sides": ["India", "China"], "re": r"\blac\b(?!-)|galwan|ladakh|tawang|doklam|depsang|demchok|india-china border|china border|arunachal.{0,40}china|china.{0,40}arunachal",
                                "baskets": ["defence", "metals"]},
-    "SIT:FED_CYCLE": {"name": "The Fed's rate cycle", "sides": ["Federal Reserve", "US markets"], "re": r"federal reserve|\bfomc|powell|fed (hike|cut|pause|rate)",
+    "SIT:FED_CYCLE": {"name": "The Fed's rate cycle", "sides": ["Federal Reserve", "US markets"], "re": r"federal reserve|\bfomc|powell|\bfed\b.{0,40}(hike|cut|pause|rate|hold|hawk|dove|taper|minutes|chair|meeting|policy)",
                       "baskets": ["it_services", "private_banks", "nbfc"]},
-    "SIT:RBI_CYCLE": {"name": "RBI's rate and liquidity cycle", "sides": ["RBI", "Government"], "re": r"\brbi\b.*(repo|mpc|rate|crr|liquidity)|monetary policy",
+    "SIT:RBI_CYCLE": {"name": "RBI's rate and liquidity cycle", "sides": ["RBI", "Government"], "re": r"(\brbi\b|reserve bank).{0,60}(repo|\bmpc\b|rate|crr|liquidity|policy|inflation|hike|cut|pause|stance)|repo rate|\bmpc\b",
                       "baskets": ["private_banks", "psu_banks", "nbfc", "autos"]},
-    "SIT:INDIA_ELECTIONS": {"name": "Indian elections", "sides": ["ruling alliance", "opposition"], "re": r"election|exit poll|lok sabha|assembly poll",
+    "SIT:INDIA_ELECTIONS": {"name": "Indian elections", "sides": ["ruling alliance", "opposition"], "re": r"lok sabha|exit polls?\b|assembly (polls?|elections?)|election commission|(india|indian|bjp|congress|modi|state|bihar|bengal|maharashtra|gujarat|karnataka|delhi|tamil nadu|kerala|punjab|uttar pradesh|\bup\b).{0,50}\b(elections?|polls?)\b|\b(elections?|polls?)\b.{0,50}(india|bjp|congress|modi)",
                             "baskets": ["psu_banks", "defence", "capital_markets"]},
-    "SIT:CRUDE_SPIKE": {"name": "Crude oil shocks", "sides": ["producers", "importers"], "re": r"(brent|crude).*(surge|spike|soar|crash|plunge|\$1\d\d)",
+    "SIT:CRUDE_SPIKE": {"name": "Crude oil shocks", "sides": ["producers", "importers"], "re": r"(brent|crude|oil price|oil prices).{0,50}(surge|spike|soar|jump|crash|plunge|tumble|slump|sink|rocket|\$1\d\d|highest|lowest|record)",
                         "baskets": ["oil_marketing", "upstream_oil_gas", "paints", "airlines"]},
 }
 
 
 def assign(stories: pd.DataFrame) -> pd.DataFrame:
-    """One row per (story, situation): found by the situation's search, or its title matches the situation's subjects."""
+    """One row per (story, situation) whose title matches the situation's subjects (and none of its exclusions)."""
     rows = []
     title = stories["title"].fillna("").str.lower()
     for sid, s in SITUATIONS.items():
         pat = re.sub(r"\((?!\?)", "(?:", s["re"])                # groups made non-capturing: a match test only
-        hit = (stories["symbol"] == sid) | title.str.contains(pat, regex=True, flags=re.I)
+        # the headline must match: a story Google returned for the situation's search is not enough on its own, because
+        # the search brings back unrelated pages (the real 2019-24 corpus: 97% of the crude-oil search was off topic)
+        hit = title.str.contains(pat, regex=True, flags=re.I)
         part = stories.loc[hit, ["id", "ts", "title", "publisher"]].assign(situation=sid)
         rows.append(part)
     return pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=["id", "ts", "title", "publisher", "situation"])

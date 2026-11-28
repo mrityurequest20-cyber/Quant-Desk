@@ -71,6 +71,9 @@ SITUATIONS = {
     "SIT:RBI_CYCLE": 'RBI (repo OR MPC OR "rate cut" OR "rate hike" OR CRR)',
     "SIT:INDIA_ELECTIONS": 'India (election OR "exit poll" OR "Lok Sabha" OR "state elections") results',
     "SIT:CRUDE_SPIKE": '(Brent OR "crude oil") (surge OR spike OR crash OR "$100")',
+    # extra searches whose headlines feed the situations above (stories are matched to a situation by their headline):
+    # the Iran search alone missed the Israel-Gaza and Israel-Hezbollah wars (1 story on 7 Oct 2023)
+    "SIT:MIDEAST_WAR": '(Israel OR Gaza OR Lebanon) (Hamas OR Hezbollah OR war OR strike OR ceasefire)',
 }
 INDEX_Q = {"NIFTY": '"Nifty" OR "Sensex"', "BANKNIFTY": '"Bank Nifty" OR "banking stocks"', "FINNIFTY": '"Fin Nifty" OR "financial stocks" India',
            "MIDCPNIFTY": 'midcap stocks India', "NIFTYNXT50": '"Nifty Next 50"', "SENSEX": '"Sensex"', "BANKEX": '"Bankex" OR "bank stocks" BSE',
