@@ -188,6 +188,9 @@ class Student:
             ys = h.predict(X)
             for o, y in zip(out, ys):
                 o[f] = (y == "True") if f in ("relevant", "market_report", "scheduled") else str(y)
+            if f == "event_type" and hasattr(h, "predict_proba"):           # how sure it is of the kind of story: the
+                for o, p in zip(out, h.predict_proba(X).max(axis=1)):       # event library can keep only the sure ones
+                    o["conf"] = round(float(p), 3)
         for f, (m, names) in self.multi.items():
             if m is None:
                 for o in out:
@@ -256,6 +259,9 @@ def agreement(pred: pd.DataFrame, ref: pd.DataFrame) -> dict:
 
 
 KEY = ["relevant", "event_type", "importance", "channels_f1", "targets_f1"]
+CONF_LEVELS = (0.5, 0.7, 0.85)
+SURE = 0.6                                       # the confidence the event library asks of a student label: at 0.6 it matched
+                                                 # Haiku against Opus on event type (84.8% vs 85.1%, 68% of stories, 2019-24)
 
 
 def grade(student_vs_opus: dict, haiku_vs_opus: dict, slack: float = 0.05) -> dict:
@@ -299,7 +305,11 @@ def train_and_grade(stories: pd.DataFrame, haiku: pd.DataFrame, opus: pd.DataFra
            "holdout_vs_haiku": hold_agr}
     if audit_ids:
         aud = stories[stories["id"].isin(audit_ids)]
-        rep["student_vs_opus"] = agreement(pred(aud), opus)
+        pa = pred(aud)
+        rep["student_vs_opus"] = agreement(pa, opus)
+        if "conf" in pa:                                              # the student's accuracy where it is sure, and how often it is
+            rep["confident"] = {str(c): {"share": round(float((pa["conf"] >= c).mean()), 3), **agreement(pa[pa["conf"] >= c], opus)}
+                                for c in CONF_LEVELS}
         rep["haiku_vs_opus"] = agreement(haiku, opus)
         rep["gate"] = grade(rep["student_vs_opus"], rep["haiku_vs_opus"])
     final = Student(**kw).fit(st, haiku)

@@ -26,6 +26,7 @@ import numpy as np
 import pandas as pd
 
 from . import reactions as RX
+from .student import SURE
 
 IMPORTANT = {"medium", "high", "critical"}
 SKIP_TYPES = {"other", "opinion_explainer", "market_report"}
@@ -68,6 +69,8 @@ def events(stories: pd.DataFrame, labels: pd.DataFrame, symbols: set[str]) -> pd
         return pd.DataFrame(columns=["id", "ts", "ts_quality", "event_type", "symbol", "view", "surprise", "importance", "title"])
     st = stories.drop_duplicates("id").set_index("id")
     lab = labels[labels.index.isin(st.index)]
+    if "conf" in lab:                                     # a student label it was unsure of is left out (Claude's have no conf)
+        lab = lab[lab["conf"].isna() | (lab["conf"] >= SURE)]
     lab = lab[(lab["relevant"] == True) & (lab["market_report"] != True) & lab["importance"].isin(IMPORTANT)  # noqa: E712
               & ~lab["event_type"].isin(SKIP_TYPES)]
     rows = []
