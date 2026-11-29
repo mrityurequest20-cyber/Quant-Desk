@@ -315,12 +315,20 @@ def _news_deep(a) -> int:
         names = store.assets()
         want = {"labels_haiku.jsonl", "labels_opus.jsonl", "student.joblib", *(f"labels_{p}.jsonl" for p in ("groq", "nvidia", "gemini", "ollama"))}
         if a.mode == "select":
-            want = {n for n in names if n.startswith("deep_") and n.endswith(".json")}
+            want = {n for n in names if n.startswith("deep_") and n.endswith(".json")} | {"student_report.json"}
         store.pull(a.out, [n for n in names if n in want])
     if a.mode == "select":
         reps = {}
+        clean = json.loads((a.out / "student_report.json").read_text()).get("student_vs_opus") if (a.out / "student_report.json").exists() else None
         for f in sorted(a.out.glob("deep_*_report.json")):
             r = json.loads(f.read_text())
+            if not r.get("linear_fair") and "deep_vs_opus" in r:        # an older report compared with the deployed linear
+                if clean:                                                # student, which had seen the audit stories: use its
+                    r["linear_vs_opus"] = clean                          # clean grade instead (fitted without them)
+                else:
+                    r.pop("linear_vs_opus", None)
+                r["linear_note"] = "linear baseline: the linear student's clean audit grade (student_report.json)"
+                r["gate"] = ND.gate(r)
             reps[f.name[len("deep_"):-len("_report.json")]] = r
         if not reps:
             print("no deep candidate has reported yet")
@@ -355,7 +363,9 @@ def _news_deep(a) -> int:
         if len(voted) >= len(haiku) * 0.9:
             print(f"training on the teachers' vote: {len(voted)} stories")
             labels = voted
-    linear = SM.Student.load(a.out / "student.joblib") if (a.out / "student.joblib").exists() else None
+    # the linear student to beat, refitted on exactly the deep student's training stories: the deployed one was fitted on
+    # every label, the held-out and audit stories included, so it has seen the exam
+    linear = {"chars": True}
     base = ND.CANDIDATES.get(a.candidate, a.candidate)
     print(f"candidate {a.candidate} ({base}): {len(labels)} labelled stories, {a.minutes:.0f} minutes of training")
     m, rep = ND.train_and_grade(stories, labels, opus if len(opus) else None, base=base, budget_s=a.minutes * 60,

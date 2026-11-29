@@ -16,6 +16,10 @@ on:
       candidates:
         description: "which candidates (JSON list)"
         default: '["bge-small", "e5-small", "minilm-l6"]'
+      select_only:
+        description: "only choose among the candidates already trained (no training)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write            # the news-labels release (the models and their reports)
@@ -26,6 +30,7 @@ concurrency:
 
 jobs:
   train:
+    if: ${{ !inputs.select_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 345
     strategy:
