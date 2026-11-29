@@ -25,12 +25,12 @@ from . import student as SM
 
 # OpenAI-compatible chat endpoints; the model is the first of `models` the provider lists for this key (probe())
 PROVIDERS = {
-    "groq": {"base": "https://api.groq.com/openai/v1", "env": "GROQ_KEY", "rpm": 25,
+    "groq": {"base": "https://api.groq.com/openai/v1", "env": "GROQ_KEY", "rpm": 25, "tpm": 7500,
              "models": ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "meta-llama/llama-4-maverick-17b-128e-instruct", "qwen/qwen3-32b"]},
-    "nvidia": {"base": "https://integrate.api.nvidia.com/v1", "env": "NVIDIA_KEY", "rpm": 30,
+    "nvidia": {"base": "https://integrate.api.nvidia.com/v1", "env": "NVIDIA_KEY", "rpm": 30, "timeout": 240,
                "models": ["meta/llama-3.3-70b-instruct", "nvidia/llama-3.3-nemotron-super-49b-v1.5", "nvidia/llama-3.1-nemotron-70b-instruct",
                           "deepseek-ai/deepseek-v3.1", "qwen/qwen3-235b-a22b"]},
-    "gemini": {"base": "https://generativelanguage.googleapis.com/v1beta/openai", "env": "GEMINI_KEY", "rpm": 8,
+    "gemini": {"base": "https://generativelanguage.googleapis.com/v1beta/openai", "env": "GEMINI_KEY", "rpm": 8, "timeout": 180,
                "models": ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"]},
     "ollama": {"base": "https://ollama.com/v1", "env": "OLLAMA_KEY", "rpm": 20,
                "models": ["gpt-oss:120b", "gpt-oss:20b", "deepseek-v3.1:671b", "qwen3-coder:480b"]},
@@ -77,6 +77,15 @@ def candidates_from(listed: list[str], preferred: list[str]) -> list[str]:
     return first + sorted(chat, key=rank)
 
 
+def usage_headers(h) -> dict:
+    """The rate-limit headers a provider returns (requests and tokens left today and this minute): how much of the free
+    quota is used. Only names that start with x-ratelimit or retry-after are kept, so no other header is ever printed."""
+    try:
+        return {k.lower(): v for k, v in dict(h or {}).items() if k.lower().startswith(("x-ratelimit", "ratelimit", "retry-after"))}
+    except Exception:                                             # noqa: BLE001
+        return {}
+
+
 def probe(session=None, tries: int = 5) -> dict:
     """Which keys are set and answer, and the model each will use: the best model the key offers that answers a tiny
     request (a model that needs paid credits is passed over for the next). Prints no key."""
@@ -97,13 +106,44 @@ def probe(session=None, tries: int = 5) -> dict:
                 t = _post(session, spec["base"] + "/chat/completions", k, {"model": model, "max_tokens": 5, "messages": [{"role": "user", "content": "Reply OK"}]}, 60)
                 tried.append({"model": model, "status": t.status_code})
                 if t.ok:
-                    out[p] = {"ok": True, "model": model, "status": t.status_code, "models_listed": len(have), "tried": tried}
+                    out[p] = {"ok": True, "model": model, "status": t.status_code, "models_listed": len(have), "tried": tried,
+                              "limits": usage_headers(getattr(t, "headers", None)),
+                              "alternates": [m for m in cands if m != model and all(x["model"] != m or x["status"] in (429, 503) for x in tried)][:4]}
                     break
             else:
                 out[p] = {"ok": False, "why": "no listed model answered" if cands else f"none offered ({len(have)} listed)",
                           "tried": tried, "models_listed": len(have), "listed_sample": sorted(cands)[:40]}
         except Exception as e:                                    # noqa: BLE001 - a provider that cannot be reached is reported, not raised
             out[p] = {"ok": False, "why": f"{type(e).__name__}"}
+    return out
+
+
+def trial(stories: pd.DataFrame, live: dict, session=None) -> dict:
+    """One real labelling request per answering provider, exactly as label_with sends it (the first PER_REQUEST stories):
+    the status, the time, the tokens the provider counted, the rate-limit headers, how many labels passed the schema,
+    and for an error the start of the provider's message. Prints no key."""
+    import requests
+    session = session or requests.Session()
+    part = stories.iloc[:PER_REQUEST]
+    items = [{"i": j, **NL.story_text(r)} for j, r in enumerate(part.itertuples())]
+    out = {}
+    for p, v in live.items():
+        spec, k = PROVIDERS[p], key(p)
+        body = {"model": v["model"], "temperature": 0, "max_tokens": 4000, "response_format": {"type": "json_object"},
+                "messages": [{"role": "system", "content": INSTRUCT}, {"role": "user", "content": "Label these stories:\n" + json.dumps(items, ensure_ascii=False)}]}
+        t0 = time.monotonic()
+        try:
+            r = _post(session, spec["base"] + "/chat/completions", k, body, spec.get("timeout", 90))
+            res = {"model": v["model"], "status": r.status_code, "seconds": round(time.monotonic() - t0, 1), "limits": usage_headers(getattr(r, "headers", None))}
+            if r.ok:
+                j = r.json()
+                labs = [c for c in (clean(x) for x in NL.parse(_json_of(j["choices"][0]["message"]["content"]), list(part["id"]))) if c]
+                res.update({"usage": j.get("usage"), "labels_ok": len(labs), "of": len(part)})
+            else:
+                res["error"] = (r.text or "")[:400].replace(k, "<key>")
+        except Exception as e:                                    # noqa: BLE001
+            res = {"model": v["model"], "error": type(e).__name__, "seconds": round(time.monotonic() - t0, 1)}
+        out[p] = res
     return out
 
 
@@ -139,17 +179,25 @@ def _json_of(text: str) -> str:
 
 
 def label_with(provider: str, model: str, stories: pd.DataFrame, out: Path, budget_s: float, session=None,
-               say=print, sleep=time.sleep, clock=time.monotonic, on_save=lambda path: None, save_every_s: float = 600) -> dict:
-    """Label `stories` (in order) with one provider until the time budget runs out; resumable (labels_<provider>.jsonl)."""
+               say=print, sleep=time.sleep, clock=time.monotonic, on_save=lambda path: None, save_every_s: float = 600,
+               alternates: list[str] | None = None) -> dict:
+    """Label `stories` (in order) with one provider until the time budget runs out; resumable (labels_<provider>.jsonl).
+
+    Paced to the provider's limits: requests per minute, and tokens per minute where the free tier caps them (each
+    request's own token count sets the wait before the next). A rate limit waits as long as the provider says
+    (retry-after) and retries the same stories; a timeout or a server error (overloaded) retries them a few times
+    before moving on; a model that keeps failing is swapped for the next one the key offers. Nothing in one answer
+    (malformed JSON, a wrong shape) can stop the run."""
     import requests
     session = session or requests.Session()
     spec, k = PROVIDERS[provider], key(provider)
     path = Path(out) / f"labels_{provider}.jsonl"
     done = set(SM.teacher(path).index) if path.exists() else set()
     todo = stories[~stories["id"].isin(done)]
-    gap = 60.0 / spec["rpm"]
+    gap, tpm, timeout = 60.0 / spec["rpm"], spec.get("tpm"), spec.get("timeout", 90)
+    models = [model] + [m for m in (alternates or []) if m != model]
     t0, n_ok, n_req, n_bad, wait = clock(), 0, 0, 0, gap
-    i, limited, saved_at = 0, 0, clock()
+    i, limited, retries, fails_in_row, saved_at = 0, 0, 0, 0, clock()
     while i < len(todo):
         if clock() - saved_at > save_every_s:                     # pushed as it goes: a cancel or a timeout loses minutes, not hours
             on_save(path)
@@ -158,40 +206,85 @@ def label_with(provider: str, model: str, stories: pd.DataFrame, out: Path, budg
             break
         part = todo.iloc[i:i + PER_REQUEST]
         items = [{"i": j, **NL.story_text(r)} for j, r in enumerate(part.itertuples())]
-        body = {"model": model, "temperature": 0, "max_tokens": 4000, "response_format": {"type": "json_object"},
+        body = {"model": models[0], "temperature": 0, "max_tokens": 4000, "response_format": {"type": "json_object"},
                 "messages": [{"role": "system", "content": INSTRUCT}, {"role": "user", "content": "Label these stories:\n" + json.dumps(items, ensure_ascii=False)}]}
+        pause = gap
         try:
-            r = _post(session, spec["base"] + "/chat/completions", k, body)
+            r = _post(session, spec["base"] + "/chat/completions", k, body, timeout)
             n_req += 1
-            if r.status_code == 429:                              # rate limited: back off, the same stories are retried
+            if r.status_code == 429:                              # rate limited: wait as told, the same stories are retried
                 limited += 1
                 if limited > 12:                                  # a daily quota spent: stop for today, the next run continues
                     say(f"  {provider}: still rate limited after {limited} waits; stopping for today")
                     break
-                wait = min(wait * 2, 120)
+                told = _retry_after(getattr(r, "headers", None))
+                wait = min(max(wait * 2, told or 0), 300)
                 sleep(wait)
                 continue
-            wait, limited = gap, 0
+            if r.status_code >= 500:                              # overloaded or a server fault: the same stories again, soon
+                raise _Transient(f"HTTP {r.status_code}")
             r.raise_for_status()
-            text = r.json()["choices"][0]["message"]["content"]
-        except Exception as e:                                    # noqa: BLE001 - one bad answer costs its ten stories this run, not the run
+            j = r.json()
+            text = j["choices"][0]["message"]["content"]
+            used = ((j.get("usage") or {}).get("total_tokens")) or 0
+            if tpm and used:                                      # a tokens-per-minute cap: this request's share of the minute
+                pause = max(gap, 60.0 * used / tpm)
+            labs = [c for c in (clean(x) for x in NL.parse(_json_of(text), list(part["id"]))) if c]
+        except Exception as e:                                    # noqa: BLE001 - nothing in one answer stops the run
             n_bad += 1
-            say(f"  {provider}: request failed ({type(e).__name__})")
-            sleep(gap)
+            fails_in_row += 1
+            transient = isinstance(e, (_Transient, requests.exceptions.Timeout, requests.exceptions.ConnectionError))
+            say(f"  {provider} ({models[0]}): request failed ({e if isinstance(e, _Transient) else type(e).__name__})")
+            if transient and retries < 3:                         # the same stories, after a growing pause
+                retries += 1
+                sleep(gap * 2 ** retries)
+                continue
+            if fails_in_row >= 4 and len(models) > 1:             # this model keeps failing: the next one the key offers, same stories
+                say(f"  {provider}: switching from {models[0]} to {models[1]}")
+                models.pop(0)
+                fails_in_row, retries = 0, 0
+                continue
+            retries = 0
             i += PER_REQUEST                                      # these ten are tried again by the next run
-            if n_bad > 20 and n_ok == 0:
+            sleep(gap)
+            if n_bad > 30 and n_ok == 0:
                 break
             continue
-        labs = [c for c in (clean(x) for x in NL.parse(_json_of(text), list(part["id"]))) if c]
+        wait, limited, retries, fails_in_row = gap, 0, 0, 0
         with path.open("a") as f:
             for lab in labs:
                 f.write(json.dumps(lab, ensure_ascii=False) + "\n")
         n_ok += len(labs)
         i += PER_REQUEST
-        sleep(gap)
+        sleep(pause)
     on_save(path)
-    say(f"  {provider} ({model}): {n_ok} labels in {n_req} requests, {n_bad} failed; {len(done) + n_ok} in all")
-    return {"provider": provider, "model": model, "new": n_ok, "total": len(done) + n_ok, "requests": n_req, "failed": n_bad}
+    say(f"  {provider} ({models[0]}): {n_ok} labels in {n_req} requests, {n_bad} failed; {len(done) + n_ok} in all")
+    return {"provider": provider, "model": models[0], "new": n_ok, "total": len(done) + n_ok, "requests": n_req, "failed": n_bad}
+
+
+class _Transient(Exception):
+    """A server-side failure worth retrying (5xx: overloaded, unavailable)."""
+
+
+def _retry_after(h) -> float | None:
+    """Seconds to wait from a rate-limit answer: retry-after, or Groq's x-ratelimit-reset-tokens/-requests (e.g. 17.8s, 2m52.8s)."""
+    import re
+    try:
+        h = {k.lower(): v for k, v in dict(h or {}).items()}
+    except Exception:                                             # noqa: BLE001
+        return None
+    for name in ("retry-after", "x-ratelimit-reset-tokens", "x-ratelimit-reset-requests"):
+        v = h.get(name)
+        if not v:
+            continue
+        try:
+            return float(v)
+        except ValueError:
+            m = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)s)?(?:([\d.]+)ms)?", str(v).strip())
+            if m and any(m.groups()):
+                hh, mm, ss, ms = (float(x) if x else 0.0 for x in m.groups())
+                return hh * 3600 + mm * 60 + ss + ms / 1000
+    return None
 
 
 def order(stories: pd.DataFrame, opus: pd.DataFrame, seed: int = 11, student=None) -> pd.DataFrame:

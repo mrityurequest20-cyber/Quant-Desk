@@ -38,8 +38,12 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      # scikit-learn (pinned as in requirements-ml.txt) and model2vec (the small embedding model), never the desk's requirements-ml.txt
-      - run: pip install -r requirements.txt scikit-learn==1.9.1 joblib==1.6.0 threadpoolctl==3.7.0 model2vec==0.11.0
+      # scikit-learn (pinned as in requirements-ml.txt) and model2vec (the small embedding model), never the desk's requirements-ml.txt;
+      # torch (CPU-only) and transformers for the deep student, which labels instead of the linear one once it has passed its gate
+      - run: |
+          pip install -r requirements.txt scikit-learn==1.9.1 joblib==1.6.0 threadpoolctl==3.7.0 model2vec==0.11.0
+          pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install transformers==5.18.0
       - name: Collect the last five weeks of news (recent days are re-read until they are settled)
         if: env.MODE == 'daily'
         run: python -m marketlens news-corpus --dest _news --from "$(date -u -d '35 days ago' +%F)" --release news-corpus --budget-min 60

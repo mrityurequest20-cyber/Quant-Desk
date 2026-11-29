@@ -43,7 +43,7 @@ def main(argv=None) -> int:
     nt = sub.add_parser("news-teachers", help="news P4b: the free teachers (Groq, NVIDIA, Gemini, Ollama) label stories for the student")
     nt.add_argument("--corpus", type=Path, required=True)
     nt.add_argument("--out", type=Path, required=True)
-    nt.add_argument("--mode", choices=["probe", "label", "grade"], required=True)
+    nt.add_argument("--mode", choices=["probe", "label", "grade", "trial"], required=True)
     nt.add_argument("--minutes", type=float, default=300, help="label: the time budget, shared by the teachers that answer")
     nt.add_argument("--release", default="", help="pull the corpus from / push the labels to these releases: corpus,labels")
     ns = sub.add_parser("news-student", help="news P4: the free local model that learns Claude's labels and labels new news")
@@ -51,6 +51,13 @@ def main(argv=None) -> int:
     ns.add_argument("--out", type=Path, required=True)
     ns.add_argument("--mode", choices=["train", "label"], required=True)
     ns.add_argument("--release", default="", help="pull the corpus from / push the model and labels to these releases: corpus,labels")
+    nd = sub.add_parser("news-deep", help="news P4c: the deep student (a fine-tuned transformer); train one candidate, or select the best")
+    nd.add_argument("--corpus", type=Path, required=True)
+    nd.add_argument("--out", type=Path, required=True)
+    nd.add_argument("--mode", choices=["train", "select"], required=True)
+    nd.add_argument("--candidate", default="bge-small", help="train: one of " + ", ".join(["bge-small", "e5-small", "minilm-l6"]))
+    nd.add_argument("--minutes", type=float, default=270, help="train: the training time budget")
+    nd.add_argument("--release", default="", help="pull the corpus from / push the model and report to these releases: corpus,labels")
     sub.add_parser("news-probe", help="news P0: which news sources answer from here, how far back, and whether the Anthropic key works")
     pm = sub.add_parser("premarket", help="the morning snapshot: GIFT NIFTY and the overnight cues, through the nightly model")
     pm.add_argument("--site", type=Path, required=True, help="the published site folder (its data/premarket_model.json is read, data/premarket.json written)")
@@ -102,6 +109,8 @@ def main(argv=None) -> int:
         return _news_teachers(a)
     if a.cmd == "news-student":
         return _news_student(a)
+    if a.cmd == "news-deep":
+        return _news_deep(a)
     if a.cmd == "news-probe":
         from .news.probe import main as news_probe_main
         return news_probe_main()
@@ -179,6 +188,10 @@ def _news_teachers(a) -> int:
     print("teachers answering:", {p: v["model"] for p, v in live.items()} or "none")
     if not live:
         return 1
+    if a.mode == "trial":                                             # one real request each: what a labelling run meets
+        st = NT.order(NL.select(NC.Corpus(a.corpus).read()), SM.teacher(a.out / "labels_opus.jsonl"))
+        print(json.dumps(NT.trial(st, live), indent=1, default=str))
+        return 0
     student = None
     if (a.out / "student.joblib").exists():                         # the student's weak spots first
         try:
@@ -198,7 +211,8 @@ def _news_teachers(a) -> int:
                         store.push(a.out, [path.name])
                     except Exception as e:                            # noqa: BLE001 - the next save tries again
                         print(f"push of {path.name} failed ({type(e).__name__})")
-        futs = {ex.submit(NT.label_with, p, v["model"], stories, a.out, a.minutes * 60, on_save=push): p for p, v in live.items()}
+        futs = {ex.submit(NT.label_with, p, v["model"], stories, a.out, a.minutes * 60, on_save=push,
+                          alternates=v.get("alternates")): p for p, v in live.items()}
         for f in cf.as_completed(futs):
             try:
                 print(json.dumps(f.result()))
@@ -222,6 +236,7 @@ def _news_student(a) -> int:
         cs, store = ReleaseStore(c_tag), ReleaseStore(l_tag)
         cs.pull(a.corpus, [n for n in cs.assets() if n.endswith(".parquet")])
         want = ["labels_haiku.jsonl", "labels_opus.jsonl", "labels_student.jsonl", "student.joblib", "student_report.json",
+                "student_deep.tar.gz", "deep_report.json",
                 "labels_groq.jsonl", "labels_nvidia.jsonl", "labels_gemini.jsonl", "labels_ollama.jsonl"]
         store.pull(a.out, [n for n in store.assets() if n in want])
     stories = NL.select(NC.Corpus(a.corpus).read())
@@ -251,7 +266,9 @@ def _news_student(a) -> int:
             return 1
         done = set(haiku.index) | set(SM.teacher(a.out / "labels_student.jsonl").index)
         new = stories[~stories["id"].isin(done)]
-        labs = SM.Student.load(a.out / "student.joblib").predict(new)
+        model = _deep_if_shipped(a.out) or SM.Student.load(a.out / "student.joblib")
+        print(f"labelling with the {'deep' if not isinstance(model, SM.Student) else 'linear'} student")
+        labs = model.predict(new)
         with (a.out / "labels_student.jsonl").open("a") as f:
             for lab in labs:
                 f.write(json.dumps(lab, ensure_ascii=False) + "\n")
@@ -259,6 +276,98 @@ def _news_student(a) -> int:
         files = ["labels_student.jsonl"]
     if store:
         store.push(a.out, files)
+    return 0
+
+
+def _deep_if_shipped(folder: Path):
+    """The deep student, if it passed its gate (deep_report.json) and torch is installed here; else None."""
+    rep_p, tar = folder / "deep_report.json", folder / "student_deep.tar.gz"
+    if not (rep_p.exists() and tar.exists()) or not json.loads(rep_p.read_text()).get("ship"):
+        return None
+    try:
+        import tarfile
+        from .news import deep as ND
+        d = folder / "student_deep"
+        if not d.exists():
+            with tarfile.open(tar) as t:
+                t.extractall(d, filter="data")
+        return ND.DeepStudent.load(d)
+    except Exception as e:                                            # noqa: BLE001 - the linear student labels instead
+        print(f"deep student not loaded ({type(e).__name__}: {str(e)[:120]}): the linear student labels")
+        return None
+
+
+def _news_deep(a) -> int:
+    """train: fine-tune one candidate encoder on the teachers' labels (the vote when the free teachers have labelled,
+    else Haiku), grade it on held-out stories and the Opus audit beside Haiku and the linear student, and push the model
+    and its report as deep_<candidate>.*. select: of the candidates trained, the best on the held-out stories becomes
+    student_deep.tar.gz if it passes the gate; deep_report.json says what was chosen and why."""
+    import tarfile
+    from .news import corpus as NC, deep as ND, label as NL, student as SM
+    a.out.mkdir(parents=True, exist_ok=True)
+    store = None
+    if a.release:
+        from quantdesk.data.warehouse import ReleaseStore
+        c_tag, l_tag = (a.release.split(",") + ["news-labels"])[:2]
+        cs, store = ReleaseStore(c_tag), ReleaseStore(l_tag)
+        if a.mode == "train":
+            cs.pull(a.corpus, [n for n in cs.assets() if n.endswith(".parquet")])
+        names = store.assets()
+        want = {"labels_haiku.jsonl", "labels_opus.jsonl", "student.joblib", *(f"labels_{p}.jsonl" for p in ("groq", "nvidia", "gemini", "ollama"))}
+        if a.mode == "select":
+            want = {n for n in names if n.startswith("deep_") and n.endswith(".json")}
+        store.pull(a.out, [n for n in names if n in want])
+    if a.mode == "select":
+        reps = {}
+        for f in sorted(a.out.glob("deep_*_report.json")):
+            r = json.loads(f.read_text())
+            reps[f.name[len("deep_"):-len("_report.json")]] = r
+        if not reps:
+            print("no deep candidate has reported yet")
+            return 1
+        score = {k: ND.mean_key(r.get("test_vs_teacher", {})) for k, r in reps.items()}
+        best = max(score, key=score.get)                              # chosen on held-out stories, judged on the Opus audit
+        passed = [k for k in score if reps[k].get("gate", {}).get("ship")]
+        why = "best on the held-out stories"
+        if not reps[best].get("gate", {}).get("ship") and passed:     # the best did not pass: the best of those that did
+            best, why = max(passed, key=score.get), "best on the held-out stories of those that passed the gate"
+        g = reps[best].get("gate", {})
+        out = {"chosen": best, "why": why, "base": reps[best].get("base"), "ship": bool(g.get("ship")), "gate": g,
+               "candidates": {k: {"test_key_mean": round(v, 4), "opus_key_mean": reps[k].get("gate", {}).get("deep_key_mean"),
+                                  "ship": reps[k].get("gate", {}).get("ship"), "trained": reps[k].get("trained")} for k, v in score.items()}}
+        print(json.dumps(out, indent=1))
+        (a.out / "deep_report.json").write_text(json.dumps(out, indent=1))
+        files = ["deep_report.json"]
+        if out["ship"] and store:
+            store.pull(a.out, [f"deep_{best}.tar.gz"])
+            import shutil
+            shutil.copy(a.out / f"deep_{best}.tar.gz", a.out / "student_deep.tar.gz")
+            files.append("student_deep.tar.gz")
+        if store:
+            store.push(a.out, files)
+        return 0
+    stories = NL.select(NC.Corpus(a.corpus).read())
+    haiku, opus = SM.teacher(a.out / "labels_haiku.jsonl"), SM.teacher(a.out / "labels_opus.jsonl")
+    labels = haiku
+    if any((a.out / f"labels_{p}.jsonl").exists() for p in ("groq", "nvidia", "gemini", "ollama")):
+        from .news import teachers as NT
+        voted, _ = NT.consensus(a.out)
+        if len(voted) >= len(haiku) * 0.9:
+            print(f"training on the teachers' vote: {len(voted)} stories")
+            labels = voted
+    linear = SM.Student.load(a.out / "student.joblib") if (a.out / "student.joblib").exists() else None
+    base = ND.CANDIDATES.get(a.candidate, a.candidate)
+    print(f"candidate {a.candidate} ({base}): {len(labels)} labelled stories, {a.minutes:.0f} minutes of training")
+    m, rep = ND.train_and_grade(stories, labels, opus if len(opus) else None, base=base, budget_s=a.minutes * 60,
+                                linear=linear, haiku=haiku)
+    name = f"deep_{a.candidate}"
+    m.save(a.out / name)
+    with tarfile.open(a.out / f"{name}.tar.gz", "w:gz") as t:
+        t.add(a.out / name, arcname=".")
+    (a.out / f"{name}_report.json").write_text(json.dumps(rep, indent=1, default=str))
+    print(json.dumps(rep, indent=1, default=str))
+    if store:
+        store.push(a.out, [f"{name}.tar.gz", f"{name}_report.json"])
     return 0
 
 

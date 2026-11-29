@@ -98,8 +98,15 @@ def events(stories: pd.DataFrame, labels: pd.DataFrame, symbols: set[str]) -> pd
                                      "scheduled"])
     st = stories.drop_duplicates("id").set_index("id")
     lab = labels[labels.index.isin(st.index)]
+    if "sure" in lab:                                     # a deep student's label carries its own calibrated verdict
+        sure = lab["sure"].map(lambda v: v if isinstance(v, bool) else None)
+    else:
+        sure = pd.Series(None, index=lab.index, dtype=object)
     if "conf" in lab:                                     # a student label it was unsure of is left out (Claude's have no conf)
-        lab = lab[lab["conf"].isna() | (lab["conf"] >= SURE)]
+        by_conf = lab["conf"].isna() | (lab["conf"] >= SURE)
+        lab = lab[sure.where(sure.notna(), by_conf).astype(bool)]
+    elif "sure" in lab:
+        lab = lab[sure.fillna(True).astype(bool)]
     lab = lab[(lab["relevant"] == True) & (lab["market_report"] != True) & lab["importance"].isin(IMPORTANT)  # noqa: E712
               & ~lab["event_type"].isin(SKIP_TYPES)]
     rows = []

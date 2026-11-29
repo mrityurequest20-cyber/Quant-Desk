@@ -129,3 +129,12 @@ def test_a_days_cluster_takes_its_time_from_the_exchange_filing_when_there_is_on
     ev = EL.events(pd.DataFrame([head, filing]), lb, {"INFY"})
     assert len(ev) == 1 and ev.loc[0, "id"] == "s1"                     # the more important story stands for it
     assert ev.loc[0, "ts_quality"] == "exact" and ev.loc[0, "ts"] == filing["ts"]    # timed by the filing
+
+
+def test_a_deep_students_own_sure_verdict_decides_and_the_linear_conf_rule_stays_for_the_rest():
+    st = pd.DataFrame([story(k, f"2022-0{k}-02", f"Reliance results {k}", "RELIANCE") for k in range(1, 5)])
+    lb = pd.DataFrame([lab(k, "results", ["RELIANCE"]) for k in range(1, 5)]).set_index("id")
+    lb["conf"] = [0.9, 0.9, 0.3, None]                          # s1 deep sure, s2 deep unsure (high conf), s3 linear unsure, s4 Claude
+    lb["sure"] = [True, False, None, None]
+    ev = EL.events(st, lb, {"RELIANCE"})
+    assert sorted(ev["id"]) == ["s1", "s4"]
