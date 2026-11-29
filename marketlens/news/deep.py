@@ -41,6 +41,7 @@ BASE = "BAAI/bge-small-en-v1.5"
 CANDIDATES = {"bge-small": "BAAI/bge-small-en-v1.5", "e5-small": "intfloat/e5-small-v2",
               "minilm-l6": "sentence-transformers/all-MiniLM-L6-v2"}
 MAX_LEN = 96                      # tokens: the median story is 30, the 99th percentile 98 (a filing with its summary)
+VERY_SURE_ACCURACY = 0.95         # "very sure": the event type is right this often (the weekly 95% coverage line)
 SURE_ACCURACY = 0.85              # a label is "sure" where the event type is right this often (the linear student at 0.6)
 BINARY = ["relevant", "market_report", "scheduled"]
 VIEWS = ["up", "down", "unclear"]
@@ -75,6 +76,7 @@ class DeepStudent:
         self.temp: dict[str, float] = {}
         self.thr = {"targets": 0.5, "targets_named": 0.5, "channels": 0.5}
         self.sure_at = 0.6
+        self.very_sure_at = 0.95
         self.tok = self.net = None
         self.linear, self.from_linear = None, []                   # the hybrid: fields the linear student reads better
 
@@ -274,6 +276,8 @@ class DeepStudent:
             right, conf = np.array(cls)[P.argmax(1)] == y, P.max(1)
             ok = [c for c in np.arange(0.3, 0.96, 0.05) if (conf >= c).sum() >= 30 and right[conf >= c].mean() >= SURE_ACCURACY]
             self.sure_at = float(round(min(ok), 2)) if ok else 0.95
+            ok = [c for c in np.arange(0.5, 0.996, 0.01) if (conf >= c).sum() >= 30 and right[conf >= c].mean() >= VERY_SURE_ACCURACY]
+            self.very_sure_at = float(round(min(ok), 2)) if ok else 0.995
         sig = lambda z: 1 / (1 + np.exp(-z))
         named = None
         if self.symbols:
@@ -300,7 +304,7 @@ class DeepStudent:
                     tp += len(pred & tr); fp += len(pred - tr); fn += len(tr - pred)
                 return 2 * tp / max(2 * tp + fp + fn, 1)
             self.thr["channels"] = float(round(max(np.arange(0.15, 0.86, 0.05), key=f1c), 2))
-        return {"temperature": dict(self.temp), "thresholds": dict(self.thr), "sure_at": self.sure_at}
+        return {"temperature": dict(self.temp), "thresholds": dict(self.thr), "sure_at": self.sure_at, "very_sure_at": self.very_sure_at}
 
     HYBRID_KEYS = {**{f: f for f in SM.SINGLE}, "targets_f1": "targets", "channels_f1": "channels"}
     HYBRID_MARGIN = 0.005
@@ -331,7 +335,7 @@ class DeepStudent:
             for f in self.from_linear:
                 o[f] = l.get(f, o.get(f))
             if "event_type" in self.from_linear and "conf" in l:   # the confidence goes with the reader of the event type
-                o["conf"], o["sure"] = l["conf"], bool(l["conf"] >= SM.SURE)
+                o["conf"], o["sure"], o["very_sure"] = l["conf"], bool(l["conf"] >= SM.SURE), False
         return out
 
     def _predict_deep(self, stories: pd.DataFrame) -> list[dict]:
@@ -350,6 +354,7 @@ class DeepStudent:
                 if f == "event_type":
                     o["conf"] = round(float(p.max()), 3)
                     o["sure"] = bool(p.max() >= self.sure_at)
+                    o["very_sure"] = bool(p.max() >= self.very_sure_at)
         Pt, Pc = sig(L["targets"]), sig(L["channels"])
         for k, o in enumerate(out):
             hits = set(AL.hits(texts[k]))
@@ -376,7 +381,7 @@ class DeepStudent:
         self.tok.save_pretrained(folder / "encoder")
         torch.save({k: v for k, v in self.net.state_dict().items() if not k.startswith("enc.")}, folder / "heads.pt")
         meta = {"base": self.base, "max_len": self.max_len, "classes": self.classes, "symbols": self.symbols, "channels": self.channels,
-                "temp": self.temp, "thr": self.thr, "sure_at": self.sure_at, "trained": getattr(self, "trained", {}),
+                "temp": self.temp, "thr": self.thr, "sure_at": self.sure_at, "very_sure_at": self.very_sure_at, "trained": getattr(self, "trained", {}),
                 "from_linear": list(self.from_linear) if self.linear is not None else []}
         (folder / "meta.json").write_text(json.dumps(meta, indent=1))
         if self.linear is not None and self.from_linear:
@@ -390,7 +395,7 @@ class DeepStudent:
         meta = json.loads((folder / "meta.json").read_text())
         m = DeepStudent(base=str(folder / "encoder"), max_len=meta["max_len"])
         m.classes, m.symbols, m.channels, m.temp, m.thr = meta["classes"], meta["symbols"], meta["channels"], meta["temp"], meta["thr"]
-        m.trained, m.sure_at = meta.get("trained", {}), meta.get("sure_at", 0.6)
+        m.trained, m.sure_at, m.very_sure_at = meta.get("trained", {}), meta.get("sure_at", 0.6), meta.get("very_sure_at", 0.995)
         m._build(AutoModel.from_pretrained(folder / "encoder"))
         m.net.load_state_dict(torch.load(folder / "heads.pt"), strict=False)
         m.net.eval()
@@ -442,10 +447,23 @@ def train_and_grade(stories: pd.DataFrame, labels: pd.DataFrame, opus: pd.DataFr
             rep["confident"] = {str(c): {"share": round(float((pa["conf"] >= c).mean()), 3), **SM.agreement(pa[pa["conf"] >= c], opus)}
                                 for c in SM.CONF_LEVELS}
             rep["calibration_check"] = _reliability(pa, opus)
+            rep["coverage_95"] = coverage(pa, opus)
         if linear is not None:
             rep["linear_vs_opus"] = SM.agreement(frame(linear.predict(aud)), opus)
         rep["gate"] = gate(rep)
     return m, rep
+
+
+def coverage(pred: pd.DataFrame, opus: pd.DataFrame) -> dict:
+    """The weekly line: of the audit stories, the share the student marks very sure, and how often its event type is right
+    there against Opus (the level is set on the calibration stories, never on the audit)."""
+    ids = sorted(set(pred.index) & set(opus.index))
+    if not ids or "very_sure" not in pred:
+        return {}
+    p, r = pred.loc[ids], opus.loc[ids]
+    vs = p["very_sure"].fillna(False).astype(bool).to_numpy()
+    hit = p["event_type"].astype(str).to_numpy() == r["event_type"].astype(str).to_numpy()
+    return {"share": round(float(vs.mean()), 3), "event_type": round(float(hit[vs].mean()), 3) if vs.any() else None, "n": int(vs.sum())}
 
 
 def _reliability(pred: pd.DataFrame, opus: pd.DataFrame) -> list[dict]:

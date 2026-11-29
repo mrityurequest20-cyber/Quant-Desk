@@ -343,7 +343,9 @@ def _news_deep(a) -> int:
             best, why = max(passed, key=score.get), "best on the held-out stories of those that passed the gate"
         g = reps[best].get("gate", {})
         out = {"chosen": best, "why": why, "base": reps[best].get("base"), "trained": reps[best].get("trained"), "ship": bool(g.get("ship")), "gate": g,
+               "coverage_95": reps[best].get("coverage_95"),
                "candidates": {k: {"test_key_mean": round(v, 4), "opus_key_mean": reps[k].get("gate", {}).get("deep_key_mean"),
+                                  "coverage_95": reps[k].get("coverage_95"),
                                   "ship": reps[k].get("gate", {}).get("ship"), "trained": reps[k].get("trained")} for k, v in score.items()}}
         champ = prev if prev and prev.get("ship") else None
         same = bool(champ) and champ.get("base") == out["base"] and champ.get("trained") == out["trained"]
@@ -360,6 +362,9 @@ def _news_deep(a) -> int:
                     store.push(a.out, ["deep_report.json"])
                 return 0
             out["last_challenge"] = {**challenge, "result": "the challenger replaces the champion"}
+        cv = out.get("coverage_95") or {}
+        if cv.get("share") is not None:                                  # the one line to read each week
+            print(f"95% line: very sure on {cv['share']:.0%} of the audit stories, right {cv['event_type']:.1%} of the time there")
         print(json.dumps(out, indent=1))
         (a.out / "deep_report.json").write_text(json.dumps(out, indent=1))
         files = ["deep_report.json"]

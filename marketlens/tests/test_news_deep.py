@@ -159,3 +159,10 @@ def test_a_weekly_challenger_replaces_the_champion_only_by_beating_it(tmp_path):
     assert main(["news-deep", "--corpus", str(tmp_path / "c"), "--out", str(tmp_path), "--mode", "select"]) == 0
     won = json.loads((tmp_path / "deep_report.json").read_text())
     assert won["trained"] == {"steps": 3} and won["last_challenge"]["result"] == "the challenger replaces the champion"
+
+
+def test_the_95_line_counts_the_very_sure_labels_and_their_accuracy():
+    pred = pd.DataFrame({"id": ["a", "b", "c", "d"], "event_type": ["results", "results", "other", "results"],
+                         "very_sure": [True, True, False, False]}).set_index("id")
+    opus = pd.DataFrame({"id": ["a", "b", "c", "d"], "event_type": ["results", "broker_call", "other", "results"]}).set_index("id")
+    assert D.coverage(pred, opus) == {"share": 0.5, "event_type": 0.5, "n": 2}
