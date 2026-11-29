@@ -77,6 +77,15 @@ def candidates_from(listed: list[str], preferred: list[str]) -> list[str]:
     return first + sorted(chat, key=rank)
 
 
+def usage_headers(h) -> dict:
+    """The rate-limit headers a provider returns (requests and tokens left today and this minute): how much of the free
+    quota is used. Only names that start with x-ratelimit or retry-after are kept, so no other header is ever printed."""
+    try:
+        return {k.lower(): v for k, v in dict(h or {}).items() if k.lower().startswith(("x-ratelimit", "ratelimit", "retry-after"))}
+    except Exception:                                             # noqa: BLE001
+        return {}
+
+
 def probe(session=None, tries: int = 5) -> dict:
     """Which keys are set and answer, and the model each will use: the best model the key offers that answers a tiny
     request (a model that needs paid credits is passed over for the next). Prints no key."""
@@ -97,7 +106,8 @@ def probe(session=None, tries: int = 5) -> dict:
                 t = _post(session, spec["base"] + "/chat/completions", k, {"model": model, "max_tokens": 5, "messages": [{"role": "user", "content": "Reply OK"}]}, 60)
                 tried.append({"model": model, "status": t.status_code})
                 if t.ok:
-                    out[p] = {"ok": True, "model": model, "status": t.status_code, "models_listed": len(have), "tried": tried}
+                    out[p] = {"ok": True, "model": model, "status": t.status_code, "models_listed": len(have), "tried": tried,
+                              "limits": usage_headers(getattr(t, "headers", None))}
                     break
             else:
                 out[p] = {"ok": False, "why": "no listed model answered" if cands else f"none offered ({len(have)} listed)",
