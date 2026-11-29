@@ -763,10 +763,11 @@ async function pageNews(app, ov, id) {
     <div class="grid g2">${card({ title: "Live headlines", hint: "the desk's news digest, checked every 30 seconds", cls: "span2", body: `<div id="newsLive"><div class="muted small">Loading…</div></div>` })}
     ${EL && (EL.today || []).length ? card({ title: "The latest news, and what that kind of news has done", cls: "span2", hint: `labelled stories, ${esc(EL.today[0].date)} back · each with its measured record`,
       simple: "Each recent story that matters, labelled by kind (results, RBI, conflict…), with what happened after the same kind of news on the same instrument since 2019: how often a big move followed, and what IV did.",
-      body: `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Story</th><th>Kind</th><th>On</th><th>Big moves after</th><th>IV after</th><th>Events</th></tr></thead><tbody>
+      body: `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Story</th><th>Kind</th><th>On</th><th>Big moves after</th><th>Clean timing</th><th>IV after</th><th>Events</th></tr></thead><tbody>
         ${EL.today.map((r) => `<tr><td style="white-space:normal;min-width:240px"><span class="muted small">${esc(r.date)}</span> ${esc(r.title)}${r.by === "student" ? ` <span class="muted small">(labelled by the local model)</span>` : ""}</td>
           <td>${esc(evName(r.event_type))}</td><td>${esc(r.symbol)}</td>
           <td class="num">${r.record ? `${pct(r.record.big, 0)}${r.record.notable ? ` <span class="chip elevated">moves it</span>` : ""}` : `<span class="muted small">too few on record</span>`}</td>
+          <td class="num">${r.record ? (r.record.scheduled ? evClean(r.record.clean) : `${evClean(r.record.clean)}<div class="muted small">unscheduled</div>`) : "—"}</td>
           <td class="num">${r.record && fin(r.record.d_iv) ? `${r.record.d_iv >= 0 ? "+" : "−"}${Math.abs(r.record.d_iv * 100).toFixed(1)} pts` : "—"}</td>
           <td class="num">${r.record ? num(r.record.n) : "—"}</td></tr>`).join("")}</tbody></table></div>
         <div style="margin-top:8px"><a class="small" href="#/news/library">The whole event library →</a></div>` }) : ""}
@@ -832,6 +833,9 @@ function pageSituation(app, N, id) {
 // ---------------------------------------------------------------- the event library (news/eventlib.py)
 async function eventLib() { try { return await getJSON("data/eventlib.json"); } catch (e) { return null; } }
 const EV_NAMES = { results_beat: "Results: read as a beat", results_miss: "Results: read as a miss" };
+const evTiming = (g) => g.scheduled ? `<span class="muted small">scheduled</span>`
+  : `<span class="muted small" title="Most stories of this kind carry only a date, and some are written because of the move: cause and effect can run backwards">unscheduled: may be reported because of the move</span>`;
+const evClean = (c) => c ? `${pct(c.big, 0)} <span class="muted small">of ${num(c.n)}</span>${c.notable ? ` <span class="chip elevated">moves it</span>` : ""}` : `<span class="muted small">too few</span>`;
 const evName = (k) => EV_NAMES[k] || String(k || "").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 function pageEventLib(app, EL) {
   $("#crumbs").textContent = "News · Event library";
@@ -842,13 +846,14 @@ function pageEventLib(app, EL) {
   const rows = EL.groups.filter((g) => !sel || g.symbol === sel);
   const vs = EL.view_score && EL.view_score.all;
   app.innerHTML = head + `<div class="grid g2">
-    ${card({ title: "What each kind of news did", cls: "span2", hint: `${num(EL.events)} events · chance of a big move on any day ${pct(EL.chance, 0)}`,
-      simple: "Big moves after: how often the instrument then moved more than 1.5 of its typical days beyond its usual (about 13% of days do by chance). 'Moves it' marks the kinds of news that clearly do. Move vs priced: the move against what options had priced for it. IV after: what implied volatility did.",
-      analyst: "One event per kind, instrument and day. Abnormal return: the instrument less its beta times NIFTY (indices: the return itself), over the session the story could first move, or two for a story with only a date. z: that move in units of its trailing 60-session typical abnormal move. 'Moves it': the big-move share above 13% by more than two standard errors. Up after and follow-through are what happened, not a forecast: a headline published after the move can already describe it.",
+    ${card({ title: "What each kind of news did", cls: "span2", hint: `${num(EL.events)} events · chance of a big move on any day ${pct(EL.chance, 0)}${fin(EL.tested) ? ` · ${num(EL.notable)} of ${num(EL.tested)} groups pass the luck check (${num(EL.notable_raw)} before it)` : ""}`,
+      simple: "Big moves after: how often the instrument then moved more than 1.5 of its typical days beyond its usual (about 13% of days do by chance). 'Moves it' marks the kinds of news that clearly do, after allowing for the fact that hundreds of groups were tested (some would look strong by luck alone). Timing: scheduled news (results, RBI meetings, data) is known in advance; unscheduled news is often reported because of a move, so its record can run backwards. Clean timing only: the same count over just the stories with an exact time outside market hours, where the move came after the news. Move vs priced: the move against what options had priced for it. IV after: what implied volatility did.",
+      analyst: "One event per kind, instrument and day. Abnormal return: the instrument less its beta times NIFTY (indices: the return itself), over the session the story could first move, or two for a story with only a date. z: that move in units of its trailing 60-session typical abnormal move. 'Moves it': the big-move share above 13% with a one-sided binomial p-value (normal approximation) that survives a Benjamini–Hochberg false-discovery correction at 5% across every group in the table; the clean column is corrected separately across its own groups. Scheduled: at least 60% of the kind's stories labelled scheduled. Clean: ts exact and not inside the session, so the window starts at the close before the news. Up after and follow-through are what happened, not a forecast: a headline published after the move can already describe it.",
       body: `<label class="small muted">Instrument <select id="evSym"><option value="">all</option>${syms.map((x) => `<option ${x === sel ? "selected" : ""} value="${esc(x)}">${x === "STOCKS" ? "all stocks pooled" : esc(x)}</option>`).join("")}</select></label>
-        <div class="tbl-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>Kind of news</th><th>On</th><th>Events</th><th>Big moves after</th><th>Move vs priced</th><th>IV after</th><th>Up after</th><th>Kept going</th></tr></thead><tbody>
+        <div class="tbl-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>Kind of news</th><th>On</th><th>Events</th><th>Big moves after</th><th>Timing</th><th>Clean timing only</th><th>Move vs priced</th><th>IV after</th><th>Up after</th><th>Kept going</th></tr></thead><tbody>
         ${rows.map((g) => `<tr><td style="white-space:normal">${esc(evName(g.event_type))}</td><td>${g.symbol === "STOCKS" ? "all stocks" : esc(g.symbol)}</td><td class="num">${num(g.n)}</td>
           <td class="num">${pct(g.big, 0)}${g.notable ? ` <span class="chip elevated">moves it</span>` : ""}</td>
+          <td style="white-space:normal">${evTiming(g)}</td><td class="num">${evClean(g.clean)}</td>
           <td class="num">${fin(g.vs_priced) ? num(g.vs_priced, 2) + "×" : "—"}</td>
           <td class="num">${fin(g.d_iv) ? `${g.d_iv >= 0 ? "+" : "−"}${Math.abs(g.d_iv * 100).toFixed(1)} pts` : "—"}</td>
           <td class="num">${pct(g.up, 0)}</td><td class="num">${fin(g.follow) ? pct(g.follow, 0) : "—"}</td></tr>`).join("")}</tbody></table></div>` })}

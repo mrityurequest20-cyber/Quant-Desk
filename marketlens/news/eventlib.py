@@ -9,7 +9,14 @@ For each kind of event on each instrument (and pooled over the stocks):
   d_iv         the median change in front-month IV over the window (vol points)
   up           the share of events after which the instrument beat its usual (abnormal return > 0)
   follow       the share of moves that kept going over the next five sessions (continuation) rather than fading
-  notable      big is above chance by more than two standard errors: this kind of news does move this instrument
+  notable      big is above chance, and stays so after a Benjamini-Hochberg correction (q = 5%) across every group in
+               the table: hundreds of groups are tested, so some would clear a plain two-standard-error bar by luck alone
+  scheduled    the share of its events the labels call scheduled (results dates, RBI meetings, data releases). For
+               UNSCHEDULED kinds most stories carry only a date, so the window includes the day's move and some stories
+               are written BECAUSE of the move (a stock falls, then the reason is reported): cause and effect can run
+               backwards. Hence
+  clean        the same measure over only the events with an exact time outside market hours (an exchange filing
+               after the close, say): the move is measured from the close before the news, so it followed the news
 
 Claude's own `view` (which way the TEXT points) is scored here too, against what followed: an honest check on whether
 reading the headline tells you the direction. It is reported, never used to make a call.
@@ -37,6 +44,27 @@ BIG_Z = 1.5
 CHANCE = 2 * (1 - 0.5 * (1 + math.erf(BIG_Z / math.sqrt(2))))         # P(|z| > 1.5) under a normal: 0.1336
 MIN_N = 12
 RANK = {"critical": 3, "high": 2, "medium": 1, "low": 0}
+FDR_Q = 0.05
+SCHEDULED_SHARE = 0.6           # a kind is called scheduled when at least this share of its events were labelled so
+
+
+def _p_above_chance(big: float, n: int) -> float:
+    """One-sided p that a share this high of big moves arises by chance (normal approximation to the binomial)."""
+    se = math.sqrt(CHANCE * (1 - CHANCE) / n)
+    z = (big - CHANCE) / se
+    return 0.5 * math.erfc(z / math.sqrt(2))
+
+
+def bh(ps: list[float], q: float = FDR_Q) -> list[bool]:
+    """Benjamini-Hochberg: which of the p-values are discoveries at false discovery rate q."""
+    m = len(ps)
+    order = sorted(range(m), key=lambda i: ps[i])
+    k = 0
+    for rank, i in enumerate(order, 1):
+        if ps[i] <= q * rank / m:
+            k = rank
+    keep = set(order[:k])
+    return [i in keep for i in range(m)]
 
 
 def load_labels(folder: Path) -> pd.DataFrame:
@@ -66,7 +94,8 @@ def events(stories: pd.DataFrame, labels: pd.DataFrame, symbols: set[str]) -> pd
     importance; each with the instruments it is about (macro news with no named instrument is about NIFTY), and one
     event per kind, instrument and day (the most important story of the cluster stands for it)."""
     if labels.empty:
-        return pd.DataFrame(columns=["id", "ts", "ts_quality", "event_type", "symbol", "view", "surprise", "importance", "title"])
+        return pd.DataFrame(columns=["id", "ts", "ts_quality", "event_type", "symbol", "view", "surprise", "importance", "title",
+                                     "scheduled"])
     st = stories.drop_duplicates("id").set_index("id")
     lab = labels[labels.index.isin(st.index)]
     if "conf" in lab:                                     # a student label it was unsure of is left out (Claude's have no conf)
@@ -82,15 +111,29 @@ def events(stories: pd.DataFrame, labels: pd.DataFrame, symbols: set[str]) -> pd
         for t in tg:
             rows.append({"id": sid, "ts": pd.Timestamp(s["ts"]), "ts_quality": s["ts_quality"], "event_type": r["event_type"],
                          "symbol": t["symbol"], "view": t.get("view", "unclear"), "surprise": r.get("surprise", "none"),
-                         "importance": r["importance"], "title": s["title"], "by": r.get("by", "")})
+                         "importance": r["importance"], "title": s["title"], "by": r.get("by", ""),
+                         "scheduled": r.get("scheduled") is True})
     ev = pd.DataFrame(rows)
     if ev.empty:
         return ev
     ev["ts"] = pd.to_datetime(ev["ts"], utc=True)
     ev["day"] = ev["ts"].dt.tz_convert("Asia/Kolkata").dt.date
     ev["rank"] = ev["importance"].map(RANK)
-    ev = ev.sort_values(["rank", "ts"], ascending=[False, True]).drop_duplicates(["event_type", "symbol", "day"]).sort_values("ts")
-    return ev.drop(columns="rank").reset_index(drop=True)
+    # the timing of a cluster: its earliest story with an exact time (an exchange filing), when it has one; a date-only
+    # headline of the same day says less about when the news was known
+    ex = ev[ev["ts_quality"] == "exact"].sort_values("ts").drop_duplicates(["event_type", "symbol", "day"])
+    ex = ex.set_index(["event_type", "symbol", "day"])[["ts"]].rename(columns={"ts": "ts_exact"})
+    ev = ev.sort_values(["rank", "ts"], ascending=[False, True]).drop_duplicates(["event_type", "symbol", "day"])
+    ev = ev.join(ex, on=["event_type", "symbol", "day"])
+    has = ev["ts_exact"].notna()
+    ev.loc[has, "ts"] = ev.loc[has, "ts_exact"]
+    ev.loc[has, "ts_quality"] = "exact"
+    return ev.drop(columns=["rank", "ts_exact"]).sort_values("ts").reset_index(drop=True)
+
+
+def _big(g: pd.DataFrame) -> tuple[int, float] | None:
+    z = g["z"].dropna()
+    return (int(len(z)), float((z.abs() > BIG_Z).mean())) if len(z) >= MIN_N else None
 
 
 def _stats(g: pd.DataFrame) -> dict | None:
@@ -99,10 +142,15 @@ def _stats(g: pd.DataFrame) -> dict | None:
         return None
     big = float((z.abs() > BIG_Z).mean())
     se = math.sqrt(CHANCE * (1 - CHANCE) / len(z))
+    sched = float(g["scheduled"].fillna(False).astype(bool).mean()) if "scheduled" in g else 0.0
+    exact = g[(g["ts_quality"] == "exact") & (g["in_session"] == False)] if {"ts_quality", "in_session"} <= set(g) else g.iloc[:0]  # noqa: E712
+    cb = _big(exact)
     ar = g["ar"].dropna()
     d5 = g.dropna(subset=["ar", "drift5"])
     d5 = d5[d5["ar"] != 0]
-    out = {"n": int(len(z)), "big": big, "notable": bool(big - CHANCE > 2 * se), "up": float((ar > 0).mean()) if len(ar) else None,
+    out = {"n": int(len(z)), "big": big, "notable_raw": bool(big - CHANCE > 2 * se), "p": _p_above_chance(big, len(z)),
+           "scheduled": sched >= SCHEDULED_SHARE, "sched_share": sched, "exact_n": int(len(exact)),
+           "clean": {"n": cb[0], "big": cb[1], "p": _p_above_chance(cb[1], cb[0])} if cb else None, "up": float((ar > 0).mean()) if len(ar) else None,
            "vs_priced": float(g["vs_priced"].dropna().median()) if g["vs_priced"].notna().any() else None,
            "d_iv": float(g["d_iv"].dropna().median()) if "d_iv" in g and g["d_iv"].notna().any() else None,
            "follow": float((np.sign(d5["drift5"]) == np.sign(d5["ar"])).mean()) if len(d5) >= MIN_N else None,
@@ -115,7 +163,8 @@ def library(ev: pd.DataFrame, rx: pd.DataFrame, kinds: dict[str, str]) -> dict:
     split by whether the text read as a beat or a miss; and the score of the labels' own direction view."""
     if ev.empty or rx.empty:
         return {"groups": [], "view_score": None, "chance": CHANCE, "events": 0}
-    m = rx.merge(ev[["id", "symbol", "event_type", "view", "surprise", "ts"]], on=["id", "symbol"], how="inner")
+    cols = ["id", "symbol", "event_type", "view", "surprise", "ts"] + [c for c in ("scheduled", "ts_quality") if c in ev and c not in rx]
+    m = rx.merge(ev[cols], on=["id", "symbol"], how="inner")
     groups = []
     for (et, sym), g in m.groupby(["event_type", "symbol"]):
         s = _stats(g)
@@ -136,8 +185,15 @@ def library(ev: pd.DataFrame, rx: pd.DataFrame, kinds: dict[str, str]) -> dict:
     def hit(df):
         return {"n": int(len(df)), "hit": float(((df["view"] == "up") == (df["ar"] > 0)).mean())} if len(df) >= MIN_N else None
     late = v[pd.to_datetime(v["ts"], utc=True) >= pd.Timestamp("2025-01-01", tz="UTC")]
+    # the multiple-testing correction: across every group at once, and separately across the clean subsets
+    for g, ok in zip(groups, bh([g["p"] for g in groups])):
+        g["notable"] = ok
+    cl = [g for g in groups if g["clean"]]
+    for g, ok in zip(cl, bh([g["clean"]["p"] for g in cl])):
+        g["clean"]["notable"] = ok
     groups.sort(key=lambda r: (-r["notable"], -r["big"], -r["n"]))
-    return {"groups": groups, "chance": CHANCE, "events": int(m["id"].nunique()),
+    return {"groups": groups, "chance": CHANCE, "events": int(m["id"].nunique()), "fdr_q": FDR_Q,
+            "tested": len(groups), "notable_raw": sum(g["notable_raw"] for g in groups), "notable": sum(g["notable"] for g in groups),
             "view_score": {"all": hit(v), "since_2025": hit(late)}}
 
 
@@ -151,7 +207,7 @@ def today(ev: pd.DataFrame, lib: dict, days: int = 3, n: int = 12) -> list[dict]
     for r in recent.itertuples():
         rec = by.get((r.event_type, r.symbol)) or by.get((r.event_type, "STOCKS"))
         out.append({"date": str(r.day), "title": r.title, "event_type": r.event_type, "symbol": r.symbol, "importance": r.importance,
-                    "view": r.view, "by": r.by, "record": {k: rec[k] for k in ("n", "big", "notable", "vs_priced", "d_iv", "up") if k in rec} if rec else None})
+                    "view": r.view, "by": r.by, "record": {k: rec[k] for k in ("n", "big", "notable", "vs_priced", "d_iv", "up", "scheduled", "clean") if k in rec} if rec else None})
         if len(out) >= n:
             break
     return out
@@ -161,8 +217,9 @@ def build(stories: pd.DataFrame, labels: pd.DataFrame, panels: dict[str, pd.Data
     ev = events(stories, labels, set(panels))
     if ev.empty:
         return {"groups": [], "today": [], "events": 0, "labelled": int(len(labels))}
-    rx = RX.reactions(ev.drop_duplicates(["id", "symbol"]).groupby("id").agg(ts=("ts", "first"), ts_quality=("ts_quality", "first"),
-                      targets=("symbol", list)).reset_index(), panels, kinds)
+    # one reaction per (story, instrument), timed as that instrument's event was (a cluster with a filing has its exact time)
+    rx = RX.reactions(ev.drop_duplicates(["id", "symbol"]).groupby(["id", "ts", "ts_quality"]).agg(targets=("symbol", list)).reset_index(),
+                      panels, kinds)
     lib = library(ev, rx, kinds)
     lib["today"] = today(ev, lib)
     lib["labelled"] = int(len(labels))
