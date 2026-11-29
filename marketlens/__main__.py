@@ -43,7 +43,7 @@ def main(argv=None) -> int:
     nt = sub.add_parser("news-teachers", help="news P4b: the free teachers (Groq, NVIDIA, Gemini, Ollama) label stories for the student")
     nt.add_argument("--corpus", type=Path, required=True)
     nt.add_argument("--out", type=Path, required=True)
-    nt.add_argument("--mode", choices=["probe", "label", "grade"], required=True)
+    nt.add_argument("--mode", choices=["probe", "label", "grade", "trial"], required=True)
     nt.add_argument("--minutes", type=float, default=300, help="label: the time budget, shared by the teachers that answer")
     nt.add_argument("--release", default="", help="pull the corpus from / push the labels to these releases: corpus,labels")
     ns = sub.add_parser("news-student", help="news P4: the free local model that learns Claude's labels and labels new news")
@@ -179,6 +179,10 @@ def _news_teachers(a) -> int:
     print("teachers answering:", {p: v["model"] for p, v in live.items()} or "none")
     if not live:
         return 1
+    if a.mode == "trial":                                             # one real request each: what a labelling run meets
+        st = NT.order(NL.select(NC.Corpus(a.corpus).read()), SM.teacher(a.out / "labels_opus.jsonl"))
+        print(json.dumps(NT.trial(st, live), indent=1, default=str))
+        return 0
     student = None
     if (a.out / "student.joblib").exists():                         # the student's weak spots first
         try:

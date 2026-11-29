@@ -143,3 +143,14 @@ def test_the_probe_reports_only_the_rate_limit_headers():
     h = {"x-ratelimit-remaining-requests": "812", "x-ratelimit-limit-requests": "1000", "Authorization": "Bearer sk-x", "set-cookie": "a"}
     assert T.usage_headers(h) == {"x-ratelimit-remaining-requests": "812", "x-ratelimit-limit-requests": "1000"}
     assert T.usage_headers(None) == {}
+
+
+def test_a_trial_sends_one_real_request_per_teacher_and_counts_the_labels_that_pass(monkeypatch):
+    monkeypatch.setenv("GROQ_KEY", "sk-secret-9")
+    class Limited(FakeSession):
+        def post(self, url, headers=None, json=None, timeout=None):
+            return Resp(429, text="Rate limit reached for model in organization: tokens per minute (TPM): Limit 8000, key sk-secret-9")
+    ok = T.trial(stories(12), {"groq": {"model": "m"}}, session=FakeSession([], good))["groq"]
+    assert ok["status"] == 200 and ok["labels_ok"] == 10 and ok["of"] == 10
+    bad = T.trial(stories(12), {"groq": {"model": "m"}}, session=Limited([], good))["groq"]
+    assert bad["status"] == 429 and "TPM" in bad["error"] and "sk-secret" not in bad["error"]

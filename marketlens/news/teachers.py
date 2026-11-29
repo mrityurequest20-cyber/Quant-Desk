@@ -117,6 +117,35 @@ def probe(session=None, tries: int = 5) -> dict:
     return out
 
 
+def trial(stories: pd.DataFrame, live: dict, session=None) -> dict:
+    """One real labelling request per answering provider, exactly as label_with sends it (the first PER_REQUEST stories):
+    the status, the time, the tokens the provider counted, the rate-limit headers, how many labels passed the schema,
+    and for an error the start of the provider's message. Prints no key."""
+    import requests
+    session = session or requests.Session()
+    part = stories.iloc[:PER_REQUEST]
+    items = [{"i": j, **NL.story_text(r)} for j, r in enumerate(part.itertuples())]
+    out = {}
+    for p, v in live.items():
+        spec, k = PROVIDERS[p], key(p)
+        body = {"model": v["model"], "temperature": 0, "max_tokens": 4000, "response_format": {"type": "json_object"},
+                "messages": [{"role": "system", "content": INSTRUCT}, {"role": "user", "content": "Label these stories:\n" + json.dumps(items, ensure_ascii=False)}]}
+        t0 = time.monotonic()
+        try:
+            r = _post(session, spec["base"] + "/chat/completions", k, body)
+            res = {"model": v["model"], "status": r.status_code, "seconds": round(time.monotonic() - t0, 1), "limits": usage_headers(getattr(r, "headers", None))}
+            if r.ok:
+                j = r.json()
+                labs = [c for c in (clean(x) for x in NL.parse(_json_of(j["choices"][0]["message"]["content"]), list(part["id"]))) if c]
+                res.update({"usage": j.get("usage"), "labels_ok": len(labs), "of": len(part)})
+            else:
+                res["error"] = (r.text or "")[:400].replace(k, "<key>")
+        except Exception as e:                                    # noqa: BLE001
+            res = {"model": v["model"], "error": type(e).__name__, "seconds": round(time.monotonic() - t0, 1)}
+        out[p] = res
+    return out
+
+
 def clean(lab: dict) -> dict | None:
     """A teacher's label kept only if every value is one the schema allows (lists keep their valid items)."""
     try:

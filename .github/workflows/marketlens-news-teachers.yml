@@ -4,6 +4,7 @@
 #   probe: which keys are set and answer, and the model each uses (prints no key)
 #   label: every teacher that answers labels stories within the time budget (the Opus audit stories first)
 #   grade: every teacher against the Opus audit, and the weights of the vote (teachers_report.json)
+#   trial: one real labelling request per teacher: status, time, tokens, rate limits, labels that pass (prints no key)
 # Keys: the owner's secrets, read under the usual names; each is sent only to its own provider and never printed.
 name: MarketLens news teachers
 
@@ -13,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "probe, label or grade"
+        description: "probe, label, grade or trial"
         default: "probe"
       minutes:
         description: "label: minutes of labelling"
