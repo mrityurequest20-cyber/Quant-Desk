@@ -85,3 +85,12 @@ def test_the_send_step_only_sends_a_cards_file_built_before(tmp_path, monkeypatc
     from marketlens.__main__ import main
     monkeypatch.delenv("LIVE_URL", raising=False)
     assert main(["news-live", "--out", str(tmp_path), "--send"]) == 1                     # no key, no file: nothing sent
+
+
+def test_the_record_follows_the_read_and_falls_back_when_it_has_too_few_cases():
+    g = {"results|INFY|up": {"n": 30, "day": {"big_up": 0.3}}, "results|STOCKS|down": {"n": 250}, "results|INFY": {"n": 40}, "results|STOCKS": {"n": 900}}
+    intel, kinds = {"groups": g}, {"INFY": "stock", "TCS": "stock"}
+    assert NV._record(intel, "results", "INFY", kinds, "up") == (g["results|INFY|up"], "this instrument, read the same way")
+    assert NV._record(intel, "results", "INFY", kinds, "down") == (g["results|STOCKS|down"], "all stocks, read the same way")
+    assert NV._record(intel, "results", "INFY", kinds, "unclear") == (g["results|INFY"], "this instrument")
+    assert NV._record(intel, "results", "TCS", kinds, "unclear") == (g["results|STOCKS"], "all stocks pooled")

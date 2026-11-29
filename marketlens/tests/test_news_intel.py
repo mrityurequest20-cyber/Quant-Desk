@@ -76,3 +76,10 @@ def test_build_writes_groups_the_luck_check_and_a_pool():
     g = out["groups"]["results|INFY"]
     assert g["notable"] is True and "results|STOCKS" in out["groups"] and len(out["pool"]) == 400
     assert set(out["pool"][0]) >= {"d", "t", "k", "s", "mv", "z"} and out["chance"] == EL.CHANCE
+
+
+def test_what_could_happen_splits_the_day_and_the_next_five_days():
+    g = NI._group_stats(frame())
+    d = g["day"]
+    assert abs(d["big_up"] + d["big_down"] + d["small"] - 1) < 1e-6 and 0 <= d["up"] <= 1
+    assert g["next5"]["n"] == 400 and g["next5"]["p20"] <= g["next5"]["med"] <= g["next5"]["p80"]

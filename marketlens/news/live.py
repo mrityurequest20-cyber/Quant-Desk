@@ -78,12 +78,22 @@ class Analogs:
         return out
 
 
-def _record(intel: dict, kind: str, sym: str, kinds: dict) -> tuple[dict | None, str]:
+def _record(intel: dict, kind: str, sym: str, kinds: dict, view: str = "unclear") -> tuple[dict | None, str]:
+    """The closest record with enough cases: this kind on this instrument read the same way (positive / negative),
+    then the same read pooled over the stocks, then the kind on this instrument whatever the read, then pooled."""
     g = intel.get("groups", {})
-    if f"{kind}|{sym}" in g:
-        return g[f"{kind}|{sym}"], "this instrument"
-    if kinds.get(sym, "stock") == "stock" and f"{kind}|STOCKS" in g:
-        return g[f"{kind}|STOCKS"], "all stocks pooled"
+    stock = kinds.get(sym, "stock") == "stock"
+    tries = []
+    if view in ("up", "down"):
+        tries += [(f"{kind}|{sym}|{view}", "this instrument, read the same way")]
+        if stock:
+            tries += [(f"{kind}|STOCKS|{view}", "all stocks, read the same way")]
+    tries += [(f"{kind}|{sym}", "this instrument")]
+    if stock:
+        tries += [(f"{kind}|STOCKS", "all stocks pooled")]
+    for key, scope in tries:
+        if key in g:
+            return g[key], scope
     return None, ""
 
 
@@ -112,11 +122,13 @@ def cards(labels: list[dict], stories: pd.DataFrame, intel: dict, kinds: dict, n
             tg = [{"symbol": "NIFTY", "view": "unclear"}]
         on = []
         for t in tg[:3]:
-            rec, scope = _record(intel, k, t["symbol"], kinds)
-            row = {"symbol": t["symbol"], "view": t.get("view", "unclear"), "scope": scope}
+            view = t.get("view", "unclear")
+            rec, scope = _record(intel, k, t["symbol"], kinds, view)
+            row = {"symbol": t["symbol"], "view": view, "scope": scope}
             if rec:
                 row.update({x: rec[x] for x in ("n", "big", "move_med", "move_p80", "beat_priced", "vs_priced", "d_iv", "d_rr",
-                                                 "flows", "follow", "spill", "clean", "notable", "scheduled", "direction") if rec.get(x) is not None})
+                                                 "flows", "follow", "spill", "clean", "notable", "scheduled", "direction", "day", "next5")
+                            if rec.get(x) is not None})
             pb = NI.p_big(model, {"event_type": k, "symbol": t["symbol"], "importance": lab.get("importance"),
                                   "scheduled": lab.get("scheduled"), "surprise": lab.get("surprise"), "exact": True})
             if pb is not None:

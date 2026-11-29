@@ -13,7 +13,8 @@ const card = (i, extra = {}) => ({ id: (i + 4096).toString(16).padStart(12, "0")
   title: "Infosys results " + i, link: "https://example.com/" + i, source: "Outlet",
   label: { kind: "results", importance: "high", scheduled: true, surprise: "positive", conf: 0.91, sure: true, very_sure: false },
   on: [{ symbol: "INFY", view: "up", scope: "this instrument", n: 40, big: 0.5, move_med: 2.1, move_p80: 4.0, beat_priced: 0.55, d_iv: -0.03,
-         flows: { most: "short build-up", share: 0.4 }, spill: { NIFTY: 0.12 }, direction: { level: "early", test: "clean", what: "the move", lean: "the way the story reads", hit: 0.65, n: 63, p: 0.02 } }],
+         flows: { most: "short build-up", share: 0.4 }, spill: { NIFTY: 0.12 }, day: { big_up: 0.3, big_down: 0.1, small: 0.6, up: 0.6, junk: 9 },
+         next5: { n: 30, up: 0.55, med: 0.4, p20: -1.2, p80: 2.0 }, direction: { level: "early", test: "clean", what: "the move", lean: "the way the story reads", hit: 0.65, n: 63, p: 0.02 } }],
   like: [{ d: "2025-07-17", t: "Infosys Q1 beat", s: "INFY", mv: 3.1, z: 2.0 }], ...extra });
 const intel = (cards, extra = {}) => ({ v: 1, asof: "2026-11-30T05:30:00Z", student: "deep", big_z: 1.5, chance: 0.1336, model: { used: false, test: { n: 100, auc: 0.56, skill: 0.007 } }, cards, ...extra });
 """
@@ -53,6 +54,7 @@ out.notIntel = (await call("POST", "/news/intel/ingest", { token: ING, body: { v
     assert out["status"] == 200 and out["n"] == 1 and out["notJson"] == 400 and out["notIntel"] == 400
     c = out["held"]["cards"][0]
     assert c["title"] == "Infosys results 3" and c["link"] == "" and "secret" not in c and "extra" not in out["held"]
+    assert c["on"][0]["day"] == {"big_up": 0.3, "big_down": 0.1, "small": 0.6, "up": 0.6} and c["on"][0]["next5"]["p20"] == -1.2
     on = c["on"][0]
     assert "evil" not in on and "big" not in on and "direction" not in on            # out of range or unknown: gone
 

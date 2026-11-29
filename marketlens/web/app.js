@@ -768,8 +768,16 @@ function intelLine(o, I) {
   const dir = d ? (d.level === "edge" ? `<b>Direction (tested):</b> ${esc(d.what)} went ${esc(d.lean)} ${pp(share)} of the time (n=${num(d.n)})`
       : `<b>Early sign, not proven:</b> ${esc(d.what)} went ${esc(d.lean)} ${pp(share)} of the time (n=${num(d.n)})`)
     : "";
-  return `<div class="small" style="margin:4px 0"><b>${esc(o.symbol)}</b> <span class="muted">(${num(o.n)} past cases${o.scope === "all stocks pooled" ? ", all stocks pooled" : ""})</span>: ${parts.join(" · ")}
-    ${dir ? `<div>${dir}</div>` : ""}${more.length ? `<details><summary class="muted">more: flows, follow-through, spillover</summary>${more.join(" · ")}</details>` : ""}</div>`;
+  const read = o.view === "up" ? `<span class="chip" style="color:var(--up,#16a34a)">reads positive</span>` : o.view === "down" ? `<span class="chip" style="color:var(--down,#dc2626)">reads negative</span>` : `<span class="chip muted">no clear read</span>`;
+  const sameWay = String(o.scope || "").includes("read the same way");
+  const like = sameWay ? `${o.view === "up" ? "positive" : "negative"} news of this kind` : "news of this kind";
+  const sg = (v) => (fin(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}%` : "—");
+  const what = [];
+  if (o.day) what.push(`<b>On the day:</b> big rise ${pp(o.day.big_up)} · big fall ${pp(o.day.big_down)} · small move ${pp(o.day.small)}${fin(o.day.up) ? ` · ended up ${pp(o.day.up)}` : ""}`);
+  if (o.next5) what.push(`<b>The next 5 days, from when you read it:</b> up ${pp(o.next5.up)} of the time · typical ${sg(o.next5.med)} (most between ${sg(o.next5.p20)} and ${sg(o.next5.p80)})`);
+  const could = what.length ? `<div style="margin:3px 0 3px 10px;border-left:2px solid var(--line);padding-left:8px"><span class="muted">What happened after ${like} on ${esc(o.symbol)}${o.scope && !o.scope.startsWith("this instrument") ? ` (${esc(o.scope)})` : ""}:</span><div>${what.join("</div><div>")}</div></div>` : "";
+  return `<div class="small" style="margin:4px 0"><b>${esc(o.symbol)}</b> ${read} <span class="muted">(${num(o.n)} past cases${o.scope ? ", " + esc(o.scope) : ""})</span>: ${parts.join(" · ")}
+    ${could}${dir ? `<div>${dir}</div>` : ""}${more.length ? `<details><summary class="muted">more: flows, follow-through, spillover</summary>${more.join(" · ")}</details>` : ""}</div>`;
 }
 function newsIntelPaint() {
   const slot = $("#newsIntel");

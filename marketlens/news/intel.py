@@ -73,6 +73,13 @@ def _group_stats(g: pd.DataFrame) -> dict | None:
     d5 = d5[d5["ar"] != 0]
     if len(d5) >= MIN_N:
         out["follow"] = _r((np.sign(d5["drift5"]) == np.sign(d5["ar"])).mean(), 3)
+    zz = g["z"].dropna()                                          # what could happen on the day: the outcome split
+    out["day"] = {"big_up": _r((zz > EL.BIG_Z).mean(), 3), "big_down": _r((zz < -EL.BIG_Z).mean(), 3),
+                  "small": _r((zz.abs() <= EL.BIG_Z).mean(), 3), "up": _r((g["ar"].dropna() > 0).mean(), 3) if g["ar"].notna().any() else None}
+    f5 = g["drift5"].dropna() if "drift5" in g else pd.Series(dtype=float)
+    if len(f5) >= MIN_N:                                          # and from the day after: no headline can describe this in advance
+        out["next5"] = {"n": int(len(f5)), "up": _r((f5 > 0).mean(), 3), "med": _r(f5.median() * 100, 2),
+                        "p20": _r(f5.quantile(0.2) * 100, 2), "p80": _r(f5.quantile(0.8) * 100, 2)}
     out["direction"] = None
     out["direction_tests"] = _direction_tests(g)
     return out
@@ -203,6 +210,15 @@ def build(ev: pd.DataFrame, rx: pd.DataFrame, panels: dict, kinds: dict, lib: di
         s = _group_stats(g)
         if s:
             groups[f"{et}|STOCKS"] = s
+    read = m[m["view"].isin(["up", "down"])]                     # the same, split by how the story reads for the instrument
+    for (et, sym, v), g in read.groupby(["event_type", "symbol", "view"]):
+        s = _group_stats(g)
+        if s:
+            groups[f"{et}|{sym}|{v}"] = s
+    for (et, v), g in read[read["symbol"].map(lambda x: kinds.get(x) == "stock")].groupby(["event_type", "view"]):
+        s = _group_stats(g)
+        if s:
+            groups[f"{et}|STOCKS|{v}"] = s
     sp = spill(ev, panels, kinds)
     if not sp.empty:
         for (et, sym), g in sp.groupby(["event_type", "symbol"]):
