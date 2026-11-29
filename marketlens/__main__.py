@@ -79,7 +79,7 @@ def main(argv=None) -> int:
         from quantdesk.data.warehouse import ReleaseStore
         a.dest.mkdir(parents=True, exist_ok=True)
         got = []
-        for tag, keep in (("news-corpus", lambda n: n.endswith(".parquet")), ("news-labels", lambda n: n.startswith("brief_"))):
+        for tag, keep in (("news-corpus", lambda n: n.endswith(".parquet")), ("news-labels", lambda n: n.startswith("brief_") or (n.startswith("labels_") and n.endswith(".jsonl")))):
             st = ReleaseStore(tag)
             try:
                 names = [n for n in st.assets() if keep(n)]

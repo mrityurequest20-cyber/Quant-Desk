@@ -48,6 +48,17 @@
     [/^Futures positioning through the day/, "The near-month future's price and open interest through today, a point a minute.",
       "Read them together: both rising is long build-up, price down with OI up short build-up, price up with OI down short covering, both falling long unwinding. The list gives the minute the read changed.",
       "One contract only (the near month), and the read is against the last close; it says what positions did, not what they will do next."],
+    // ---------------- event library ----------------
+    [/^The latest news, and what that kind of news has done/, "Recent stories that matter, each labelled by kind, with what happened after the same kind of news on the same instrument since 2019.",
+      "Big moves after: how often a move of more than 1.5 typical days followed (about 13% happen by chance). 'Moves it' marks a kind of news that clearly does. IV after: the usual change in implied volatility, results days usually crush it.",
+      "It is the record of similar news, not a forecast for this story; the kind of story is read by a model and can be wrong."],
+    [/^What each kind of news did/, "Every kind of news with enough history, per instrument, and what followed it.",
+      "Compare 'Big moves after' with 13%: well above it means this news moves this instrument. Move vs priced under 1 means options usually over-priced it; IV after negative means the event's uncertainty was sold off once it passed.",
+      "Up after and kept going are what happened, partly hindsight (a headline can be written after the move): not a direction signal."],
+    [/^Does the headline tell you the direction/, "How often the direction a story's text points to matched what the instrument then did.",
+      "Near 50% means reading headlines for direction is close to a coin flip.", "Partly hindsight for older news; the fair test is news after the models' training."],
+    [/^Event library$/, "Where the event library appears once the news labels are in and the site has been rebuilt with them.", "", ""],
+    [/^Who labelled the stories/, "Which labeller read each story: Claude Haiku (all of the history), Claude Opus (an audit sample, to grade the rest) and the free local model (every new story since).", "", ""],
     // ---------------- track record ----------------
     [/^The readings, tested/, "Each row is a sentence the app prints, checked on days the app was not built on.",
       "Holds: it beat its base rate by more than chance. No edge: it happened about as often as on any day, so it describes rather than predicts. Opposite happened: the data went the other way, and the app's wording was changed.",
