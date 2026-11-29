@@ -63,6 +63,7 @@ def main(argv=None) -> int:
     nv.add_argument("--intel", type=Path, default=None, help="news_intel.json from the site build")
     nv.add_argument("--out", type=Path, required=True, help="a folder for the student and live_news.json")
     nv.add_argument("--release", default="", help="the release holding the student (news-labels)")
+    nv.add_argument("--nse", action="store_true", help="also read today's NSE corporate filings for the universe's stocks")
     nv.add_argument("--send", action="store_true", help="only POST the cards already built in --out (live_news.json) to the relay "
                     "(LIVE_URL, LIVE_INGEST_TOKEN); nothing is labelled and no headline text is parsed in this step")
     sub.add_parser("news-probe", help="news P0: which news sources answer from here, how far back, and whether the Anthropic key works")
@@ -319,6 +320,15 @@ def _news_live(a) -> int:
         have = set(store.assets())
         store.pull(a.out, [n for n in ("student_deep.tar.gz", "deep_report.json", "student.joblib", "student_report.json") if n in have])
     stories = NV.stories_from_digest(a.digest)
+    if a.nse:                                                         # the exchange's own filings, with exact times
+        import datetime as _dt
+        import pandas as pd
+        from quantdesk.data import nse as N
+        kinds = NV.kinds_of_universe()
+        f = NV.stories_from_nse(N.NSE(), _dt.datetime.now(_dt.timezone.utc), {s for s, k in kinds.items() if k == "stock"})
+        print(f"news-live: {len(f)} NSE filings for the universe's stocks")
+        if len(f):
+            stories = pd.concat([stories, f[stories.columns]], ignore_index=True).drop_duplicates("id")
     intel = json.loads(a.intel.read_text()) if a.intel and a.intel.exists() else {}
     if not len(stories):
         print("news-live: the digest has no headlines")

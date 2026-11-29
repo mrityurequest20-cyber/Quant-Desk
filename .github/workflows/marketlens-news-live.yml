@@ -4,8 +4,8 @@
 # kind of news has done there, measured (the nightly news_intel.json), with the closest past headlines. The cards go
 # to the relay (/news/intel), where the app's News page reads them beside the live headlines.
 #
-# Public data only: the digest run's own headline file (titles and links), the public student model and the site's
-# own intelligence file. One secret, the relay's INGEST key, in the one step that sends.
+# Public data only: the digest run's own headline file (titles and links), today's NSE corporate filings for the
+# universe's stocks (public, exact times), the public student model and the site's own intelligence file. One secret, the relay's INGEST key, in the one step that sends.
 name: MarketLens news live
 
 on:
@@ -64,7 +64,7 @@ jobs:
           git fetch --depth 1 origin marketlens-site
           git show FETCH_HEAD:data/news_intel.json > _intel.json || echo '{}' > _intel.json
       - name: "Label and build the cards (no secret here: this step reads third-party headline text)"
-        run: python -m marketlens news-live --digest _digest/archive.json --intel _intel.json --out _live --release news-labels
+        run: python -m marketlens news-live --digest _digest/archive.json --intel _intel.json --out _live --release news-labels --nse
       - name: Send the cards
         env:
           LIVE_URL: ${{ vars.LIVE_URL }}

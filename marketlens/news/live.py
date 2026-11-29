@@ -44,6 +44,26 @@ def stories_from_digest(path: Path) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=cols).drop_duplicates("id")
 
 
+def stories_from_nse(nse, now: dt.datetime, symbols: set[str], say=print) -> pd.DataFrame:
+    """Today's (and yesterday's) NSE corporate announcements for the universe's stocks, as stories: exact
+    dissemination times and the filing's own summary, the same as the corpus keeps them (corpus.parse_nse drops the
+    routine ones). A filing is the cleanest timing there is: the move after it is measured from its own moment.
+    Any failure (NSE blocking, a changed answer) gives no filings and the headlines go on alone."""
+    from . import corpus as NC
+    ist = pd.Timestamp(now).tz_convert("Asia/Kolkata")
+    frames = []
+    for day in (ist.date() - dt.timedelta(days=1), ist.date()):
+        try:
+            frames.append(NC.fetch_nse(nse, day))
+        except Exception as e:                                    # noqa: BLE001
+            say(f"news-live: NSE filings for {day} not read ({type(e).__name__})")
+    f = pd.concat([x for x in frames if len(x)], ignore_index=True) if any(len(x) for x in frames) else pd.DataFrame(columns=NC.COLS)
+    f = f[f["symbol"].isin(symbols)].copy()
+    if len(f):
+        f["title"] = f["symbol"] + ": " + f["title"].astype(str)      # a filing's subject does not name the company
+    return f.drop_duplicates("id")
+
+
 class Analogs:
     """The most similar past headlines of the same kind (word and word-pair TF-IDF, cosine), with what followed."""
     def __init__(self, pool: list[dict]):

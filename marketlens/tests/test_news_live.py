@@ -94,3 +94,25 @@ def test_the_record_follows_the_read_and_falls_back_when_it_has_too_few_cases():
     assert NV._record(intel, "results", "INFY", kinds, "down") == (g["results|STOCKS|down"], "all stocks, read the same way")
     assert NV._record(intel, "results", "INFY", kinds, "unclear") == (g["results|INFY"], "this instrument")
     assert NV._record(intel, "results", "TCS", kinds, "unclear") == (g["results|STOCKS"], "all stocks pooled")
+
+
+class NseStub:
+    def __init__(self, fail=False):
+        self.fail, self.calls = fail, []
+
+    def api(self, path):
+        self.calls.append(path)
+        if self.fail:
+            raise RuntimeError("blocked")
+        rows = [{"symbol": "INFY", "desc": "Outcome of Board Meeting", "sort_date": "2026-11-30 16:42:10", "seq_id": "1",
+                 "attchmntText": "Infosys approves Q2 results: profit up 12%", "attchmntFile": "https://nsearchives.nseindia.com/a.pdf"},
+                {"symbol": "ZOMATO", "desc": "Press Release", "sort_date": "2026-11-30 11:00:00", "seq_id": "2", "attchmntText": "x"},
+                {"symbol": "TCS", "desc": "Loss of share certificate", "sort_date": "2026-11-30 12:00:00", "seq_id": "3", "attchmntText": "y"}]
+        return rows, b"", path
+
+
+def test_live_nse_filings_for_the_universe_join_the_headlines_with_exact_times():
+    f = NV.stories_from_nse(NseStub(), NOW.to_pydatetime() + pd.Timedelta(hours=12).to_pytimedelta(), {"INFY", "TCS"}, say=lambda *a: None)
+    assert list(f["title"]) == ["INFY: Outcome of Board Meeting"]              # another company's and a routine filing left out
+    assert f["ts_quality"].iloc[0] == "exact" and f["kind"].iloc[0] == "filing" and "profit up 12%" in f["summary"].iloc[0]
+    assert len(NV.stories_from_nse(NseStub(fail=True), NOW.to_pydatetime(), {"INFY"}, say=lambda *a: None)) == 0   # NSE down: no filings, no error
