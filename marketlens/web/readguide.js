@@ -41,6 +41,13 @@
       "Use it as a checklist against the latest headlines.",
       "Written on the brief's date."],
     [/^Latest headlines/, "The most recent headlines matched to this situation, newest first.", "Read them for what changed since the brief was written.", "Headlines are matched by keywords; an odd one can slip in."],
+    // ---------------- live positioning through the day ----------------
+    [/^Options positioning through the day/, "How the front expiry's options positioning built up through today, a point a minute: call open interest against put open interest, the put/call ratio, and the price against the call wall, the put wall and max pain.",
+      "Top chart: the two open-interest lines and the ratio (dashed, right axis). Bottom chart: the price with the walls as steps; a step is the minute a wall moved. The list says each change and when, once it held three minutes.",
+      "Open interest counts open contracts, not who is long or short; walls are where positions sit, not a promise the price stops there. Only the strikes the live feed carries are counted."],
+    [/^Futures positioning through the day/, "The near-month future's price and open interest through today, a point a minute.",
+      "Read them together: both rising is long build-up, price down with OI up short build-up, price up with OI down short covering, both falling long unwinding. The list gives the minute the read changed.",
+      "One contract only (the near month), and the read is against the last close; it says what positions did, not what they will do next."],
     // ---------------- track record ----------------
     [/^The readings, tested/, "Each row is a sentence the app prints, checked on days the app was not built on.",
       "Holds: it beat its base rate by more than chance. No edge: it happened about as often as on any day, so it describes rather than predicts. Opposite happened: the data went the other way, and the app's wording was changed.",

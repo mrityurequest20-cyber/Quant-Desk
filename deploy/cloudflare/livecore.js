@@ -428,7 +428,74 @@
     return { call_wall: cw, put_wall: pw, pcr: tc > 0 ? tp / tc : null, lo: exp.strikes[0], hi: exp.strikes[exp.strikes.length - 1] };
   }
 
-  const api = { maxPain, optName, intraday, gammaMap, b76Gamma, readSet, futuresMonths, constantMaturity, walls, istDate, b76, impliedVol, ndtri, readExpiry, readUnderlying, chains, yearsTo, pctVsHistory, oiVsClose, futuresToday, OPT };
+  // ---- positioning through the day: one row a minute, recorded by the relay (deploy/cloudflare/posbook.js) ----
+  // the columns of a row, in order; t is the epoch minute, OI in contracts' units as the feed gives them
+  const POS_COLS = ["t", "spot", "fut", "fut_oi", "c_oi", "p_oi", "cw", "pw", "mp", "c_all", "p_all", "age"];
+  // one underlying's positioning now: the front expiry's call and put open interest, its walls and max pain, the near
+  // future's price and OI, and the open interest over every live expiry. null when nothing about it is fresh.
+  function positioning(quotes, symbol, nowMs, opts = {}) {
+    const maxAge = opts.maxAge || 120, optMaxAge = opts.optMaxAge || 480;
+    const fresh = (q) => q && q.age_s <= maxAge && q.ltp > 0;
+    const sq = opts.futName ? null : quotes[symbol], fq = quotes[opts.futName || symbol + "-FUT"];
+    const fut = fresh(fq) ? fq : null;
+    const spot = fresh(sq) ? sq.ltp : opts.futName && fut ? fut.ltp : null;
+    const ch = chains(quotes, symbol, optMaxAge), today = istDate(nowMs);
+    const exps = Object.keys(ch).filter((e) => e >= today).sort();
+    if (spot === null && !fut) return null;                     // nothing live about it: no row (a closed market, a dead feed)
+    const r = { t: Math.floor(nowMs / 60000), spot, fut: fut ? fut.ltp : null, fut_oi: fut && fut.oi > 0 ? fut.oi : null,
+      c_oi: null, p_oi: null, cw: null, pw: null, mp: null, c_all: null, p_all: null, age: null, expiry: null };
+    if (exps.length) {
+      const by = {};
+      for (const x of ch[exps[0]]) (by[x.K] = by[x.K] || {})[x.right] = x;
+      const strikes = Object.keys(by).map(Number).sort((a, b) => a - b);
+      let c = 0, p = 0;
+      for (const k of strikes) { c += (by[k].CE && by[k].CE.oi) || 0; p += (by[k].PE && by[k].PE.oi) || 0; }
+      const w = spot !== null ? walls({ strikes, by }, spot) : null;
+      Object.assign(r, { c_oi: c, p_oi: p, cw: w ? w.call_wall : null, pw: w ? w.put_wall : null, mp: maxPain(strikes, by),
+        age: Math.round(Math.max(...ch[exps[0]].map((x) => x.age))), expiry: exps[0] });
+      let ca = 0, pa = 0;
+      for (const e of exps) for (const x of ch[e]) { if (x.right === "CE") ca += x.oi || 0; else pa += x.oi || 0; }
+      r.c_all = ca; r.p_all = pa;
+    }
+    return r;
+  }
+  const posRow = (r) => POS_COLS.map((k) => (r[k] === undefined ? null : r[k]));
+  const posObj = (a) => Object.fromEntries(POS_COLS.map((k, i) => [k, a[i]]));
+  function buildup(dp, doi) {
+    if (!Number.isFinite(dp) || !Number.isFinite(doi)) return null;
+    return dp > 0 && doi > 0 ? "Long build-up" : dp < 0 && doi > 0 ? "Short build-up" : dp > 0 && doi < 0 ? "Short covering" : dp < 0 && doi < 0 ? "Long unwinding" : "Flat";
+  }
+  // what changed through the day, from the rows: walls and max pain moving, PCR crossing 1, the futures read changing.
+  // A change counts only once it has held for `hold` minutes (a chain refreshed mid-update must not read as a shift).
+  // base: the last close of the same future ({fut, oi}) for the build-up read; without it the day's first row is used.
+  function posEvents(rows, base, hold = 3) {
+    const R = rows.map((a) => (Array.isArray(a) ? posObj(a) : a)).filter((r) => r && Number.isFinite(r.t));
+    const out = [];
+    const track = (key, fmt) => {
+      let cur = null, cand = null, n = 0, since = null;
+      for (const r of R) {
+        const v = fmt.val(r);
+        if (v === null || v === undefined) continue;
+        if (cur === null) { cur = v; continue; }
+        if (v === cur) { cand = null; n = 0; continue; }
+        if (v !== cand) { cand = v; n = 1; since = r.t; } else n += 1;
+        if (n >= hold) { out.push({ t: since, kind: key, from: cur, to: cand, text: fmt.text(cur, cand) }); cur = cand; cand = null; n = 0; }
+      }
+    };
+    const k = (v) => Math.round(v).toLocaleString("en-IN");
+    track("call_wall", { val: (r) => r.cw, text: (a, b) => `Call wall moved ${k(a)} → ${k(b)}` });
+    track("put_wall", { val: (r) => r.pw, text: (a, b) => `Put wall moved ${k(a)} → ${k(b)}` });
+    track("max_pain", { val: (r) => r.mp, text: (a, b) => `Max pain moved ${k(a)} → ${k(b)}` });
+    track("pcr", { val: (r) => (r.c_oi > 0 && r.p_oi !== null ? (r.p_oi / r.c_oi >= 1 ? "≥1" : "<1") : null),
+      text: (a, b) => (b === "≥1" ? "Put/call ratio rose above 1: puts now outnumber calls in the front expiry" : "Put/call ratio fell below 1: calls now outnumber puts in the front expiry") });
+    const first = R.find((r) => r.fut > 0 && r.fut_oi > 0);
+    const b0 = base && base.fut > 0 && base.oi > 0 ? base : first ? { fut: first.fut, oi: first.fut_oi } : null;
+    if (b0) track("buildup", { val: (r) => (r.fut > 0 && r.fut_oi > 0 ? buildup(r.fut / b0.fut - 1, r.fut_oi / b0.oi - 1) : null),
+      text: (a, b) => `Futures read changed: ${a} → ${b}` });
+    return out.sort((x, y) => x.t - y.t);
+  }
+
+  const api = { POS_COLS, positioning, posRow, posObj, posEvents, buildup, maxPain, optName, intraday, gammaMap, b76Gamma, readSet, futuresMonths, constantMaturity, walls, istDate, b76, impliedVol, ndtri, readExpiry, readUnderlying, chains, yearsTo, pctVsHistory, oiVsClose, futuresToday, OPT };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
-  else root.LiveCore = api;
+  root.LiveCore = root.LiveCore || api;          // also global when loaded as CommonJS (Node), as the Worker's modules read it
 })(typeof window !== "undefined" ? window : globalThis);

@@ -49,7 +49,21 @@ export async function runAlerts(event, env, deps = {}, log = console.log) {
 		stub.fetch("https://live/snapshot").then((r) => r.json()),
 		stub.fetch("https://live/alerts/state").then((r) => (r.ok ? r.json() : { rules: [] })),
 	]);
-	const alerts = globalThis.AlertRules.evaluate((snap && snap.quotes) || {}, ov, state.rules, nowMs, { nse: w.nse, mcx: w.mcx, eod: w.eod });
+	// the day's positioning rows of the names the positioning rules watch (indices and MCX; every name when a rule is set to all)
+	let pos = null;
+	try {
+		const R = Object.fromEntries(globalThis.AlertRules.mergeRules(state.rules).map((r) => [r.id, r]));
+		if ((w.nse || w.mcx) && (R.pos_walls.on || R.pos_buildup.on)) {
+			const all = R.pos_walls.scope === "all" || R.pos_buildup.scope === "all";
+			const idx = ((ov && ov.universe) || []).filter((u) => all || u.kind === "index").map((u) => u.symbol);
+			const names = [...new Set([...(w.nse ? idx : []), ...(w.mcx ? ["CRUDEOIL", "NATURALGAS", "GOLD", "SILVER", "COPPER"] : [])])];
+			if (names.length) {
+				const r = await stub.fetch("https://live/positioning?names=" + encodeURIComponent(names.join(",")));
+				if (r.ok) pos = (await r.json()).by || null;
+			}
+		}
+	} catch (e) { pos = null; /* the other rules still run */ }
+	const alerts = globalThis.AlertRules.evaluate((snap && snap.quotes) || {}, ov, state.rules, nowMs, { nse: w.nse, mcx: w.mcx, eod: w.eod, pos });
 	if (!alerts.length) return { ran: true, n: 0, sent: 0 };
 	const res = await stub.fetch("https://live/alerts/sent", { method: "POST", body: JSON.stringify({ alerts }) });
 	const fresh = new Set(res.ok ? (await res.json()).fresh || [] : []);
