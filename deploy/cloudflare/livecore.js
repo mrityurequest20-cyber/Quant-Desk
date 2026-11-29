@@ -54,7 +54,14 @@
   // ---- time: years to an expiry's 15:30 IST close, from now (ms) ----
   function expiryDate(dd, mon, yy) { return `20${yy}-${String(MON[mon] + 1).padStart(2, "0")}-${dd}`; }
   function istDate(ms) { return new Date(ms + 5.5 * 3600e3).toISOString().slice(0, 10); }
-  function yearsTo(expiry, nowMs, hhmm = "15:30") {          // MCX options run to the 23:30 close of their expiry day
+  // ---- MCX's close: 23:30 IST while the US keeps daylight saving, 23:55 while it does not (MCX follows the US session) ----
+  function usDst(ms) {                                          // US daylight saving: 2nd Sunday of March 07:00 UTC to 1st Sunday of November 06:00 UTC
+    const y = new Date(ms).getUTCFullYear();
+    const sunday = (m, n) => { const d = new Date(Date.UTC(y, m, 1)); return Date.UTC(y, m, 1 + ((7 - d.getUTCDay()) % 7) + 7 * (n - 1)); };
+    return ms >= sunday(2, 2) + 7 * 3600e3 && ms < sunday(10, 1) + 6 * 3600e3;
+  }
+  function mcxCloseHHMM(ms) { return usDst(ms) ? "23:30" : "23:55"; }
+  function yearsTo(expiry, nowMs, hhmm = "15:30") {          // MCX options run to the 23:30 (or 23:55) close of their expiry day
     const close = Date.parse(expiry + "T" + hhmm + ":00+05:30");
     return Math.max(close - nowMs, 60e3) / (365 * 86400e3);
   }
@@ -495,7 +502,7 @@
     return out.sort((x, y) => x.t - y.t);
   }
 
-  const api = { POS_COLS, positioning, posRow, posObj, posEvents, buildup, maxPain, optName, intraday, gammaMap, b76Gamma, readSet, futuresMonths, constantMaturity, walls, istDate, b76, impliedVol, ndtri, readExpiry, readUnderlying, chains, yearsTo, pctVsHistory, oiVsClose, futuresToday, OPT };
+  const api = { POS_COLS, positioning, posRow, posObj, posEvents, buildup, maxPain, optName, intraday, gammaMap, b76Gamma, readSet, futuresMonths, constantMaturity, walls, istDate, b76, impliedVol, ndtri, readExpiry, readUnderlying, chains, yearsTo, mcxCloseHHMM, usDst, pctVsHistory, oiVsClose, futuresToday, OPT };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.LiveCore = root.LiveCore || api;          // also global when loaded as CommonJS (Node), as the Worker's modules read it
 })(typeof window !== "undefined" ? window : globalThis);

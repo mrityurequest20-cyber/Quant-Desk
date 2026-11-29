@@ -44,7 +44,7 @@
       const nifty = snap.quotes && snap.quotes.NIFTY;
       L.feedAge = nifty ? nifty.age_s : null;
       L.at = Date.now();
-      if (!nifty || !(nifty.age_s <= MAX_AGE)) { L.mode = "closed"; L.reads = {}; return paint(); }
+      if (!nifty || !(nifty.age_s <= MAX_AGE)) { L.mode = L.mcx.live ? "mcx" : "closed"; L.reads = {}; return paint(); }   // NSE shut: MCX may still trade
       L.mode = "live";
       const reads = {};
       for (const u of (ov ? ov.universe : [])) {
@@ -105,10 +105,11 @@
     const ago = L.at ? Math.round((Date.now() - L.at) / 1000) : null;
     const txt = {
       live: `<span class="dot live"></span>LIVE · ${ago}s ago`, closed: `<span class="dot"></span>Market closed`,
+      mcx: `<span class="dot live"></span>LIVE · MCX · ${ago}s ago`,
       nokey: `<span class="dot"></span>Live: add key`, error: `<span class="dot err"></span>Live: offline`, init: `<span class="dot"></span>Live…`,
     }[L.mode] || "";
     el.innerHTML = txt;
-    el.title = L.mode === "live" ? "Live data from your feeds, refreshed every 5 seconds while this page is open (about 100 MB an hour; paused when hidden)" : (L.note || "");
+    el.title = L.mode === "mcx" ? `NSE has closed; MCX trades until ${LiveCore.mcxCloseHHMM(Date.now())} IST and its prices are live (Commodities page)` : L.mode === "live" ? "Live data from your feeds, refreshed every 5 seconds while this page is open (about 100 MB an hour; paused when hidden)" : (L.note || "");
   }
   function askKey() {
     const k = prompt("Your live key (the LIVE_READ_TOKEN on the Worker). It stays on this device only.");
@@ -130,7 +131,7 @@
     const ov = { ...ov0, live_base: L.liveBase };
     if (L.alertRules === null) { loadRules(); return; }
     const now = Date.now(), ist = new Date(now + 19800000), hm = ist.getUTCHours() * 60 + ist.getUTCMinutes(), wd = ist.getUTCDay() >= 1 && ist.getUTCDay() <= 5;
-    const due = AlertRules.evaluate(quotes, ov, L.alertRules, now, { nse: L.mode === "live", mcx: wd && hm >= 545 && hm <= 1410, eod: false });
+    const due = AlertRules.evaluate(quotes, ov, L.alertRules, now, { nse: L.mode === "live", mcx: wd && hm >= 545 && hm <= mcxCloseMin(now), eod: false });
     let seen = [];
     try { seen = JSON.parse(localStorage.getItem("ml.alerts.seen") || "[]"); } catch (e) {}
     const day = LiveCore.istDate(now), keep = seen.filter((k) => k.slice(0, 10) === day), have = new Set(keep);
@@ -143,12 +144,13 @@
   const MCX = ["CRUDEOIL", "CRUDEOILM", "NATURALGAS", "NATGASMINI", "GOLD", "GOLDM", "SILVER", "SILVERM", "COPPER"];
   const MCX_OPEN = 9 * 60, MCX_CLOSE = 23 * 60 + 30;
   L.mcx = { at: null, reads: {}, live: false, sel: "CRUDEOIL" };
+  function mcxCloseMin(ms) { const [h, m] = LiveCore.mcxCloseHHMM(ms).split(":").map(Number); return h * 60 + m; }
   function mcxRead(quotes) {
     const now = Date.now(), reads = {};
     for (const c of MCX) {
       const fq = quotes[c + "-MCX"];
       if (!fq) continue;
-      const r = LiveCore.readUnderlying(quotes, c, { nowMs: now, maxAge: MAX_AGE, optMaxAge: OPT_MAX_AGE, futName: c + "-MCX", closeHHMM: "23:30" });
+      const r = LiveCore.readUnderlying(quotes, c, { nowMs: now, maxAge: MAX_AGE, optMaxAge: OPT_MAX_AGE, futName: c + "-MCX", closeHHMM: LiveCore.mcxCloseHHMM(now) });
       const front = r.expiries.find((e) => e.ok) || null;
       const any = r.expiries[0] || null;
       const chain = front || any;
@@ -178,7 +180,7 @@
         <td class="num">${prem !== null ? f.sgn(prem, 1) + "%" : "—"}</td></tr>`;
     }).join("");
     const sel = R[L.mcx.sel] || R[MCX.find((c) => R[c])], sf = sel && sel.front;
-    return `${open || L.mcx.live ? "" : `<div class="callout" style="margin-bottom:12px">MCX is closed now (it trades 9:00–23:30 IST on weekdays): these are the last prices the relay holds, with their age.</div>`}
+    return `${open || L.mcx.live ? "" : `<div class="callout" style="margin-bottom:12px">MCX is closed now (it trades 9:00–${LiveCore.mcxCloseHHMM(Date.now())} IST on weekdays): these are the last prices the relay holds, with their age.</div>`}
       <div class="grid g2">${card({ title: "MCX now", chip: L.mcx.live ? badgeMcx() : "", hint: "front option expiry · click a row for its smile and open interest", cls: "span2",
         simple: "Each commodity's future and its options read live: the at-the-money vol, the move the straddle prices to the option expiry, skew (call minus put vol at 25 delta), max pain, and the future's premium over import parity (the international benchmark in rupees at the last close).",
         analyst: "MCX options are options on the future, so the future stands in for the spot; time to expiry runs to the 23:30 close of the expiry day. The same reading rules as the index and stock pages (traded at-the-money pair, liquid strikes, the straddle and smile vols agreeing). Import parity is before duties, so a steady premium is normal; a change in it is the news.",
@@ -248,6 +250,7 @@
     if (L.mode === "live") return "";
     const msg = {
       closed: `Market closed: the live panels return at the 9:15 open. Everything below is the analysis at the last close.`,
+      mcx: `NSE has closed: its live panels return at the 9:15 open, and everything below is the analysis at today's close. MCX is still trading, live until ${LiveCore.mcxCloseHHMM(Date.now())} IST: <a href="#/commodities"><b>Commodities</b></a>.`,
       nokey: `Live mode needs your live key on this device. <a href="#" onclick="MLLive.askKey();return false"><b>Add it</b></a>: it stays on this device and is the same key the desk app uses.`,
       error: `Live data unavailable: ${L.note || "the relay did not answer"}. Showing the analysis at the last close.`,
       init: `Connecting to the live feed…`,
