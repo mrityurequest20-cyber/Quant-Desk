@@ -9,9 +9,8 @@
 name: MarketLens news live
 
 on:
-  workflow_run:
-    workflows: ["News digest"]
-    types: [completed]
+  # started by the News digest's own hand-off job (news.yml live-labels) with that run's id: GitHub fires no workflow_run
+  # for a run the scheduler's GITHUB_TOKEN dispatched
   workflow_dispatch:
     inputs:
       run_id:
@@ -28,7 +27,6 @@ concurrency:                 # only the newest headlines matter: a newer run rep
 
 jobs:
   label:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
@@ -50,7 +48,7 @@ jobs:
       - name: Which digest run
         id: which
         run: |
-          RUN="${{ github.event.workflow_run.id || inputs.run_id }}"
+          RUN="${{ inputs.run_id }}"
           if [ -z "$RUN" ]; then RUN=$(gh run list -R "$GITHUB_REPOSITORY" --workflow news.yml --status success -L 1 --json databaseId -q '.[0].databaseId'); fi
           echo "run=$RUN" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093

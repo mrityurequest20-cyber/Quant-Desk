@@ -51,3 +51,17 @@ jobs:
           retention-days: 1
           if-no-files-found: ignore
         continue-on-error: true      # the digest has been sent; an upload problem must not turn its run red
+
+  # MarketLens's live labeller (marketlens-news-live.yml) reads this run's headlines. GitHub starts no workflow_run for a run that a
+  # GITHUB_TOKEN dispatched (the scheduler's), so the hand-off is explicit: its own job, with only the right to start a workflow.
+  live-labels:
+    needs: digest
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: write             # start marketlens-news-live.yml; nothing else
+    steps:
+      - name: Hand this run's headlines to MarketLens's live labeller
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run marketlens-news-live.yml -R "$GITHUB_REPOSITORY" --ref main -f run_id="$GITHUB_RUN_ID" || echo "::notice::the live labeller could not be started; the digest stands"
