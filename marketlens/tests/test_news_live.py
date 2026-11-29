@@ -36,6 +36,7 @@ def lab(i, kind, targets, imp="high", rel=True, mr=False):
 
 
 def test_the_digest_becomes_stories_and_events_get_cards_with_their_records(tmp_path):
+    pytest.importorskip("sklearn")                                 # the similar-headline search
     st = NV.stories_from_digest(digest(tmp_path, ["Infosys Q2 results beat estimates", "TCS results today", "RBI holds repo rate",
                                                   "Sensex ends 300 points higher", "Old Infosys story"]))
     assert list(st["symbol"][:2]) == ["INFY", "TCS"] and st["symbol"].iloc[2] == "NIFTY" and (st["ts_quality"] == "exact").all()

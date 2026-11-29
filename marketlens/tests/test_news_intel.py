@@ -4,6 +4,7 @@ headlines written after a move would make it, is never called an edge); the big-
 out-of-sample test and used only with real skill; the similar-headline pool."""
 import numpy as np
 import pandas as pd
+import pytest
 
 from marketlens.news import eventlib as EL, intel as NI
 
@@ -48,6 +49,7 @@ def test_the_group_reports_size_pricing_vol_flows_and_follow_through():
 
 
 def test_the_big_move_model_is_tested_out_of_sample_and_used_only_with_skill():
+    pytest.importorskip("sklearn")
     rng = np.random.default_rng(3)
     rows = []
     for k in range(3000):

@@ -47,7 +47,10 @@ def stories_from_digest(path: Path) -> pd.DataFrame:
 class Analogs:
     """The most similar past headlines of the same kind (word and word-pair TF-IDF, cosine), with what followed."""
     def __init__(self, pool: list[dict]):
-        from sklearn.feature_extraction.text import TfidfVectorizer
+        try:
+            from sklearn.feature_extraction.text import TfidfVectorizer
+        except ImportError:                                       # without scikit-learn the cards have no analogues, nothing else changes
+            pool = []
         self.pool = pool
         self.vec = TfidfVectorizer(ngram_range=(1, 2), min_df=1, sublinear_tf=True) if pool else None
         self.X = self.vec.fit_transform([p["t"] for p in pool]) if pool else None
