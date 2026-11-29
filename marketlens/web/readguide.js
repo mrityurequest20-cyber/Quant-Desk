@@ -9,7 +9,7 @@
       "Nothing to do: the page fills on the next site build after the collection is saved.", ""],
     // ---------------- market picture ----------------
     [/^The market now/, "Where the market stands: the two big indices with the move their options price, fear (India VIX) against its year, the regime, and the big money's flows.",
-      "Options price the move over the stated days (one standard deviation). IV against the past year says whether options are dear or cheap. Futures build-up: rising price with rising open interest is long build-up, and so on.",
+      "Options price the move over the stated days: the at-the-money straddle, the average move they price (about 0.8 of one standard deviation, so the price ends inside it a little over half the time, not two thirds; the card shows how often it has). IV against the past year says whether options are dear or cheap. Futures build-up: rising price with rising open interest is long build-up, and so on.",
       "Close data unless the market is open and live mode is on."],
     [/^Reading the picture/, "A few plain readings joining the market and the news: how fearful, how the news in play has tended to be priced, what is coming, and whether options have been dear or cheap against what the market delivered.",
       "Each reading is a rule over the numbers on this page, nothing more; none says which way the market goes.", "Read them as context for sizing and pricing, not as signals."],
