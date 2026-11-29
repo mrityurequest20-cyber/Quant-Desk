@@ -58,7 +58,7 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - run: pip install -r requirements.txt -r requirements-kite.txt
+      - run: pip install -r requirements.txt && pip install --no-deps -r requirements-kite.txt
       - name: Check the inputs (before the day's only evening login is spent)
         env:
           DAYS: ${{ inputs.days || '3' }}
