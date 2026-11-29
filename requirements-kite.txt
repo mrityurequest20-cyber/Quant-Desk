@@ -1,2 +1,21 @@
 # Kite Connect websocket for the desk (intraday.kite.live) and the trial recorder: installed by the workflows that use it; if it cannot be installed the desk runs on its existing feeds.
+# Installed with --no-deps (pip install --no-deps -r requirements-kite.txt): every kiteconnect dependency is pinned here.
+# kiteconnect (5.0.1, and still 5.2.2) hard-pins autobahn[twisted]==19.11.2, which has known vulnerabilities
+# (PYSEC-2020-25, PYSEC-2026-4027; fixed in 20.12.3 / 26.7.1). autobahn's twisted websocket client API that KiteTicker uses is
+# unchanged in 26.x: connect, subscribe and binary tick parsing were checked against a local websocket server.
 kiteconnect==5.0.1
+autobahn[twisted]==26.10.2
+Automat==25.4.16
+Incremental==24.11.0
+Twisted==26.10.0
+attrs==26.1.0
+cbor2==6.3.0
+constantly==23.10.4
+cryptography==50.0.2
+hyperlink==21.0.0
+msgpack==1.2.4
+pyOpenSSL==26.4.0
+service-identity==26.1.0
+txaio==26.6.1
+ujson==6.1.0
+zope.interface==8.7

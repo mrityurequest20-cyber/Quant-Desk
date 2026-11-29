@@ -38,7 +38,7 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - run: pip install -r requirements.txt -r requirements-kite.txt
+      - run: pip install -r requirements.txt && pip install --no-deps -r requirements-kite.txt
       - name: Log in to Kite by itself (when no request_token was given; the password reaches this step alone)
         if: inputs.request_token == ''
         env:
