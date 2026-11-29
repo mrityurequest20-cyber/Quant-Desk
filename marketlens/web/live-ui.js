@@ -17,7 +17,7 @@
                                     // an older one than MAX_AGE is shown with its age, never as if it were this second's
   const chainAge = (e) => (e && e.age > MAX_AGE ? ` · options ${Math.round(e.age / 60)} min old` : "");
   const KEY = "qd.livekey";
-  const L = { mode: "init", reads: {}, at: null, feedAge: null, timer: null, note: "", busy: false, intra: {} };
+  const L = { mode: "init", reads: {}, at: null, feedAge: null, timer: null, note: "", busy: false, intra: {}, pos: {} };
   const INTRA_MS = 60000;           // the minute series change once a minute: fetched at most that often per contract
   const key = () => { try { return localStorage.getItem(KEY) || ""; } catch (e) { return ""; } };
   const today = () => LiveCore.istDate(Date.now());
@@ -394,6 +394,68 @@
       ${rows.map((e) => { const c = x.base.term.find((t) => t.expiry === e.expiry); return e.ok ? `<tr><td class="num">${e.expiry}</td><td class="num">${e.days.toFixed(1)}</td><td class="num">${f.pct(e.atm_iv)}</td><td class="num">${c ? f.sgn(e.atm_iv - c.iv) : "—"}</td><td class="num">${f.num(e.straddle, 1)}</td><td class="num">±${f.pct(e.move, 2)}</td><td class="num">${f.num(e.F * (1 - e.move))} – ${f.num(e.F * (1 + e.move))}</td></tr>`
         : `<tr><td class="num">${e.expiry}</td><td class="num">${e.days.toFixed(1)}</td><td colspan="5" class="muted small" style="text-align:left">not read: ${e.why}</td></tr>`; }).join("")}</tbody></table></div>` })}</div>`;
   }
+  // ---- positioning through the day: the relay's row a minute (posbook.js), drawn as lines and read as events ----
+  async function loadPos(sym) {
+    const have = L.pos[sym];
+    if (have && Date.now() - have.at < INTRA_MS) return have;
+    try {
+      const res = await fetch("/live/positioning?name=" + encodeURIComponent(sym), { headers: { Authorization: "Bearer " + key() }, cache: "no-store" });
+      if (!res.ok) throw new Error(String(res.status));
+      const j = await res.json();
+      L.pos[sym] = { at: Date.now(), rows: (j.rows || []).map(LiveCore.posObj), expiry: j.expiry, err: null };
+    } catch (e) {
+      L.pos[sym] = { at: Date.now(), rows: [], expiry: null, err: "the relay has no positioning rows for it yet" };
+    }
+    return L.pos[sym];
+  }
+  const hm = (m) => new Date(m * 60000).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" });
+  function posBase(x) {
+    const b = x && x.base && x.base.fut;
+    return b && b.fut_expiry > today() && b.fut > 0 && b.near_oi > 0 ? { fut: b.fut, oi: b.near_oi } : null;
+  }
+  function posCard(kind) {
+    const opt = kind === "oi";
+    return card({ title: opt ? "Options positioning through the day" : "Futures positioning through the day", chip: badge(), cls: "span2",
+      hint: opt ? "front expiry · a row a minute from the relay" : "near-month future · price and open interest, a row a minute",
+      simple: opt ? "How the front expiry's open interest built through the day: calls against puts, the put/call ratio, and where the call wall, the put wall and max pain sat each minute. The list below says when each of them moved."
+        : "The future's price and its open interest through the day. Price up with OI up is long build-up; down with OI up, short build-up; up with OI down, short covering; down with OI down, long unwinding. The list says when the read changed.",
+      analyst: "Recorded by the relay from the live board once a minute (only the strikes the feed carries, as the panels above). A change is listed once it has held three minutes, so a chain refreshed mid-update does not read as a shift. Stock chains rotate through the poller, so their rows can be some minutes old.",
+      body: `<div class="chart" id="${opt ? "livePosOi" : "livePosFut"}" style="height:260px"><div class="muted small" style="padding:20px">Loading the day…</div></div>
+        <div class="legend">${opt ? `<span style="--c:${css("--s1")}">Call OI</span><span style="--c:${css("--s2")}">Put OI</span><span style="--c:${css("--s7")}">Put/call ratio (right)</span>` : `<span style="--c:${css("--s1")}">Future</span><span style="--c:${css("--s2")}">Open interest (right)</span>`}</div>
+        ${opt ? `<div class="chart" id="livePosLvl" style="height:220px;margin-top:8px"></div><div class="legend"><span style="--c:${css("--text-2")}">Price</span><span style="--c:${css("--s1")}">Call wall</span><span style="--c:${css("--s2")}">Put wall</span><span style="--c:${css("--s7")}">Max pain</span></div>` : ""}<div id="${opt ? "livePosEv" : "livePosFutEv"}" class="small" style="margin-top:8px"></div>` });
+  }
+  function drawPos(sym, x, kind) {
+    const p = L.pos[sym], t = theme(), opt = kind === "oi";
+    const el = document.getElementById(opt ? "livePosOi" : "livePosFut"), ev = document.getElementById(opt ? "livePosEv" : "livePosFutEv");
+    if (!el || !p) return;
+    const rows = p.rows.filter((r) => (opt ? r.c_oi !== null : r.fut !== null));
+    if (rows.length < 2) { el.innerHTML = `<div class="muted small" style="padding:20px">No rows to draw yet: ${p.err || "the relay records a row a minute while the market is open; the day starts filling at the open"}.</div>`; if (ev) ev.innerHTML = ""; const l = document.getElementById("livePosLvl"); if (l) l.innerHTML = ""; return; }
+    const xs = rows.map((r) => hm(r.t)), tip = { trigger: "axis", backgroundColor: t.surface, borderColor: t.line, textStyle: { color: t.text } };
+    el.innerHTML = "";
+    if (opt) {
+      chart("#livePosOi", { grid: { left: 60, right: 50, top: 16, bottom: 30 }, tooltip: tip, xAxis: { type: "category", data: xs, axisLabel: { color: t.text3 }, axisLine: { lineStyle: { color: t.line } } },
+        yAxis: [axisY(t, (v) => big(v)), axisY(t, (v) => v.toFixed(2), { position: "right", splitLine: { show: false } })],
+        series: [line("Call OI", rows.map((r) => r.c_oi), t.s1), line("Put OI", rows.map((r) => r.p_oi), t.s2),
+          line("Put/call ratio", rows.map((r) => (r.c_oi > 0 ? r.p_oi / r.c_oi : null)), t.s7, { yAxisIndex: 1, lineStyle: { width: 1.5, type: "dashed", color: t.s7 } })] });
+      const lv = document.getElementById("livePosLvl");
+      if (lv) { lv.innerHTML = ""; chart("#livePosLvl", { grid: { left: 60, right: 50, top: 16, bottom: 30 }, tooltip: tip, xAxis: { type: "category", data: xs, axisLabel: { color: t.text3 }, axisLine: { lineStyle: { color: t.line } } },
+        yAxis: axisY(t, (v) => f.num(v)),
+        series: [line("Price", rows.map((r) => r.spot), t.text2 || t.s3), line("Call wall", rows.map((r) => r.cw), t.s1, { step: "end" }), line("Put wall", rows.map((r) => r.pw), t.s2, { step: "end" }),
+          line("Max pain", rows.map((r) => r.mp), t.s7, { step: "end", lineStyle: { width: 1.5, type: "dashed", color: t.s7 } })] }); }
+    } else {
+      chart("#livePosFut", { grid: { left: 60, right: 60, top: 16, bottom: 30 }, tooltip: tip, xAxis: { type: "category", data: xs, axisLabel: { color: t.text3 }, axisLine: { lineStyle: { color: t.line } } },
+        yAxis: [axisY(t, (v) => f.num(v)), axisY(t, (v) => big(v), { position: "right", splitLine: { show: false } })],
+        series: [line("Future", rows.map((r) => r.fut), t.s1), line("Open interest", rows.map((r) => r.fut_oi), t.s2, { yAxisIndex: 1 })] });
+    }
+    if (ev) {
+      const want = opt ? ["call_wall", "put_wall", "max_pain", "pcr"] : ["buildup"];
+      const es = LiveCore.posEvents(p.rows, posBase(x)).filter((e) => want.includes(e.kind));
+      const lr = p.rows[p.rows.length - 1];
+      const now = opt ? (lr && lr.c_oi > 0 ? `Now (${hm(lr.t)}): put/call ${(lr.p_oi / lr.c_oi).toFixed(2)}, call wall ${lr.cw ? f.num(lr.cw) : "—"}, put wall ${lr.pw ? f.num(lr.pw) : "—"}, max pain ${lr.mp ? f.num(lr.mp) : "—"}.` : "")
+        : (() => { const b = posBase(x); return lr && lr.fut > 0 && lr.fut_oi > 0 && b ? `Now (${hm(lr.t)}): ${LiveCore.buildup(lr.fut / b.fut - 1, lr.fut_oi / b.oi - 1)}, price ${f.sgn(lr.fut / b.fut - 1, 2)}% and open interest ${f.sgn(lr.fut_oi / b.oi - 1, 1)}% against the close.` : ""; })();
+      ev.innerHTML = `${now ? `<p><b>${now}</b></p>` : ""}${es.length ? `<ul class="story">${es.map((e) => `<li><span class="muted">${hm(e.t)}</span> ${e.text}</li>`).join("")}</ul>` : `<p class="muted">No change has held three minutes yet today.</p>`}`;
+    }
+  }
   // Options: open interest now by strike (with walls among the live strikes) and what was added today
   function liveOi(x, u) {
     if (!x.front) return `<div class="callout" style="margin-bottom:16px">No live options reading for ${u.symbol}: ${x.why}.</div>`;
@@ -413,13 +475,13 @@
         : `Call gamma ${f.num(g.call_total)} and put gamma ${f.num(g.put_total)} crore per 1% on the strikes the feed carries.`,
       analyst: "The close-of-day map reads every listed strike; live reads only the strikes the feed carries (about ±10 for indices, ±3 to ±8 for stocks), so live totals run lower. The hedgers' weights are the last participant file's.",
       body: `<div class="chart" id="liveGamma" style="height:${Math.max(260, g.strikes.length * 14)}px"></div><div class="legend"><span style="--c:${css("--s1")}">Call gamma</span><span style="--c:${css("--s2")}">Put gamma</span></div>` }) : "";
-    return `<div class="grid g2" style="margin-bottom:16px">${lvl}${add}${gcard}</div>`;
+    return `<div class="grid g2" style="margin-bottom:16px">${posCard("oi")}${lvl}${add}${gcard}</div>`;
   }
   // Futures: today's row, the end-of-day table's columns, read live against the same contract's close
   function liveFut(x) {
     const fu = x.fut, r = x.r.fut;
     if (!r) return `<div class="callout" style="margin-bottom:16px">No live future in the feed for this instrument.</div>`;
-    return `<div style="margin-bottom:16px">${card({ title: "Today, live", chip: badge(), hint: "same contract vs its last close; carry from a contract 20+ days out, as at the close",
+    return `<div style="margin-bottom:16px"><div style="margin-bottom:16px">${posCard("futures")}</div>${card({ title: "Today, live", chip: badge(), hint: "same contract vs its last close; carry from a contract 20+ days out, as at the close",
       body: `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Now</th><th>Future</th><th>Today</th><th>OI change</th><th>Near-month OI</th><th>Basis</th><th>Carry</th><th>Read</th></tr></thead><tbody>
         <tr><td>live</td><td class="num">${f.num(r.ltp, r.ltp > 1000 ? 1 : 2)}</td><td class="num">${fu && Number.isFinite(fu.dp) ? `<span class="chg ${fu.dp >= 0 ? "pos" : "neg"}">${f.sgn(fu.dp, 2)}%</span>` : "—"}</td>
         <td class="num">${fu && Number.isFinite(fu.doi) ? f.sgn(fu.doi, 1) + "%" : "—"}</td><td class="num">${big(r.oi)}</td><td class="num">${fu && Number.isFinite(fu.basis) ? f.num(fu.basis, 1) : "—"}</td>
@@ -436,10 +498,14 @@
   // charts for the live panels, drawn after the page's HTML is in place
   function charts(tab, u) {
     if (L.mode !== "live") return;
+    if (tab === "strategy" && typeof window.MLStrategyLive === "function") { try { window.MLStrategyLive(); } catch (e) { /* the lab stays as drawn */ } }
     const x = summary(u.symbol), t = theme();
     if (tab === "vol" && x && document.getElementById("liveIntra")) {
       const c = intraContract(x, u);
       if (c) { drawIntra(u.symbol); loadIntra(u.symbol, c).then(() => drawIntra(u.symbol)); }
+    }
+    for (const [k, id] of [["oi", "livePosOi"], ["futures", "livePosFut"]]) {
+      if (tab === k && x && document.getElementById(id)) { drawPos(u.symbol, x, k); loadPos(u.symbol).then(() => drawPos(u.symbol, x, k)); }
     }
     if (tab === "oi" && x && x.oi && document.getElementById("liveOi")) {
       const rows = x.oi.rows;

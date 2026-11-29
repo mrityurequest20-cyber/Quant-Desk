@@ -18,6 +18,8 @@
     { id: "ban", on: true, label: "A watchlist stock in, or near, the F&O ban", near: 0.9 },
     { id: "mcx_move", on: true, label: "An MCX commodity moving more than its options priced", mult: 2 },
     { id: "data_stale", on: true, label: "A data source behind: a warehouse table, or the site not rebuilt", behind: 2 },
+    { id: "pos_walls", on: true, label: "Options positioning shifts: a wall or max pain moves, or puts overtake calls", scope: "indices" },
+    { id: "pos_buildup", on: true, label: "The futures read changes (long build-up, short build-up, covering, unwinding)", scope: "indices" },
   ];
   const MCX = ["CRUDEOIL", "NATURALGAS", "GOLD", "SILVER", "COPPER", "CRUDEOILM", "NATGASMINI", "GOLDM", "SILVERM"];
   const MAX_AGE = 120, OPT_MAX_AGE = 480;
@@ -97,6 +99,22 @@
       for (const t of ((ov.health && ov.health.tables) || [])) {
         if (Number.isFinite(t.behind) && t.behind >= R.data_stale.behind) add("data_stale", t.table, String(t.last), `${t.table} is ${t.behind} sessions behind`,
           `The warehouse table ${t.table} last has ${t.last}, ${t.behind} sessions behind the site's as-of day (${ov.asof}): its source may have changed or stopped answering. Data health shows the rest.`, "P2");
+      }
+    }
+    // positioning shifts through the day: the same events the app lists under its charts (LiveCore.posEvents on the
+    // relay's rows, opts.pos = {symbol: rows}), each sent once (its key holds the minute it happened and where it went)
+    if (opts.pos && (R.pos_walls.on || R.pos_buildup.on)) {
+      const recent = Math.floor(nowMs / 60000) - 30;                  // the cron runs every ten minutes: a change is pushed at most once, while it is fresh
+      for (const sym of Object.keys(opts.pos)) {
+        const kind = kinds[sym] || (base[sym] && base[sym].kind), isIdx = kind === "index" || MCX.includes(sym);
+        const b = base[sym] && base[sym].fut, fb = b && b.fut_expiry > day && b.fut > 0 && b.near_oi > 0 ? { fut: b.fut, oi: b.near_oi } : null;
+        for (const e of L.posEvents(opts.pos[sym] || [], fb)) {
+          if (e.t < recent) continue;
+          const hm = new Date(e.t * 60000 + 5.5 * 3600e3).toISOString().slice(11, 16);
+          const rule = e.kind === "buildup" ? "pos_buildup" : "pos_walls";
+          if (!R[rule].on || !(isIdx || R[rule].scope === "all")) continue;
+          add(rule, sym, `${e.kind}:${e.t}:${e.to}`, `${sym}: ${e.text.charAt(0).toLowerCase() + e.text.slice(1)}`, `${sym} at ${hm} IST: ${e.text}. Held three minutes; the day's positioning is on the instrument's Options and Futures tabs.`);
+        }
       }
     }
     if (opts.mcx && R.mcx_move.on) {

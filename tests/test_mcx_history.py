@@ -84,7 +84,7 @@ def test_history_is_a_market_data_path_and_no_account_path_is():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_the_relay_keeps_history_by_year_and_serves_it_only_with_the_read_key(tmp_path):
-    for f in ("mcxhist.js",):
+    for f in ("mcxhist.js", "posbook.js",):
         shutil.copy(ROOT / "deploy" / "cloudflare" / f, tmp_path / f)
     harness = r"""
 import { McxHistBook, cleanRows } from "./mcxhist.js";

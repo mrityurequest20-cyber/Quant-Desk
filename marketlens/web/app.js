@@ -878,10 +878,16 @@ function symStrategy(el, d, u) {
   S.strat = S.strat && S.strat.sym === u.symbol ? S.strat : { sym: u.symbol, exp: 0, preset: "short_straddle", legs: null, days: 0 };
   const st = S.strat;
   const x = sm[Math.min(st.exp, sm.length - 1)];
-  const smile = x.strike.map((k, i) => [k, x.iv[i]]);
-  const T = Math.max(x.days, 0.25) / 365;
-  const ivAtm = Payoff.smileIv(smile, x.F);
-  const ctx = { F: x.F, T, lot: lot || 1, ivAtm, smile, days: st.days };
+  // live mode on: the same expiry's live smile (LiveCore.readExpiry, the panels' own read), unless the owner picks the close
+  const LS = window.MLLive && MLLive.state, lr = LS && LS.mode === "live" ? (LS.reads || {})[u.symbol] : null;
+  const le = lr ? (lr.expiries || []).find((e) => e.ok && e.expiry === x.expiry && (e.smile || []).length >= 3 && Number.isFinite(e.F)) : null;
+  const useLive = !!le && st.src !== "close";
+  const smile = useLive ? le.smile : x.strike.map((k, i) => [k, x.iv[i]]);
+  const F = useLive ? le.F : x.F, D = useLive ? Math.max(le.days, 0.05) : x.days;
+  const T = Math.max(D, 0.25) / 365;
+  const ivAtm = useLive && Number.isFinite(le.atm_iv) ? le.atm_iv : Payoff.smileIv(smile, F);
+  const ctx = { F, T, lot: lot || 1, ivAtm, smile, days: st.days };
+  const srcNote = useLive ? `live smile, ${LS.at ? new Date(LS.at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" }) : "now"} (${le.smile.length} liquid strikes; flat beyond them)` : "the last close's smile";
   if (!st.legs) st.legs = Payoff.preset(st.preset, ctx, x.strike);
   const a = Payoff.analyse(st.legs, ctx);
   const rs = (v) => (v === Infinity ? "unlimited" : v === -Infinity ? "unlimited" : `₹${num(Math.abs(v))}`);
@@ -895,10 +901,11 @@ function symStrategy(el, d, u) {
   const tile = (k, v, sub = "") => `<div class="tile"><div class="k">${k}</div><div class="v num">${v}</div>${sub ? `<div class="muted small">${sub}</div>` : ""}</div>`;
   const pts = (v) => (fin(v) ? `${v >= 0 ? "+" : "−"}₹${num(Math.abs(v))}` : "—");
   el.innerHTML = `<div class="grid g2">
-    ${card({ title: "Strategy lab", cls: "span2", hint: `${esc(x.expiry)} · ${x.days} days · forward ${num(x.F, 1)} · lot ${lot || "—"}`,
+    ${card({ title: "Strategy lab", cls: "span2", hint: `${esc(x.expiry)} · ${num(D, D < 2 ? 1 : 0)} days · forward ${num(F, 1)} · lot ${lot || "—"} · priced from ${srcNote}`,
       simple: "Build an option structure and see its payoff, its Greeks and what happens if the price or volatility moves. Priced from the close's IV smile with Black-76, the same pricing as the rest of the app: an analysis, not a quote or a recommendation.",
       body: `<div class="strat-ctl"><label class="small muted">Expiry <select id="stExp">${sm.map((e, i) => `<option value="${i}" ${i === st.exp ? "selected" : ""}>${e.expiry} (${e.days}d, ${e.series})</option>`).join("")}</select></label>
         <label class="small muted">Start from <select id="stPreset">${Payoff.PRESETS.map(([k, l]) => `<option value="${k}" ${k === st.preset ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        ${le ? `<label class="small muted">Prices <select id="stSrc"><option value="live" ${useLive ? "selected" : ""}>Live smile</option><option value="close" ${useLive ? "" : "selected"}>Last close</option></select></label>` : ""}
         <button class="icon-btn" id="stAdd">+ Add a leg</button></div>
         <div class="tbl-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>Side</th><th>Type</th><th>Strike</th><th>Lots</th><th>Price</th><th></th></tr></thead><tbody>${legRows}</tbody></table></div>` })}
     ${a ? card({ title: "What this structure does", cls: "span2", body: `<div class="tiles">${tile(a.net >= 0 ? "Net debit (you pay)" : "Net credit (you receive)", `₹${num(Math.abs(a.net))}`)}
@@ -908,17 +915,29 @@ function symStrategy(el, d, u) {
         <div class="tiles" style="margin-top:10px">${tile("Delta", `${a.delta >= 0 ? "+" : "−"}₹${num(Math.abs(a.delta), 1)}`, "per point the price moves")}${tile("Gamma", `${a.gamma >= 0 ? "+" : "−"}${num(Math.abs(a.gamma), 3)}`, "change of delta per point")}
         ${tile("Theta", pts(a.theta), "per day, from time alone")}${tile("Vega", pts(a.vega), "per 1 vol point")}</div>` }) : ""}
     ${a ? card({ title: "Payoff", cls: "span2", hint: "P&L in rupees against the price at expiry, today and after the days you choose",
-      body: `<label class="small muted">Days from now for the middle line <input type="range" id="stDays" min="0" max="${Math.max(0, Math.round(x.days))}" value="${Math.min(st.days, Math.round(x.days))}"> <span id="stDaysV">${Math.min(st.days, Math.round(x.days))}</span></label>
+      body: `<label class="small muted">Days from now for the middle line <input type="range" id="stDays" min="0" max="${Math.max(0, Math.round(D))}" value="${Math.min(st.days, Math.round(D))}"> <span id="stDaysV">${Math.min(st.days, Math.round(D))}</span></label>
         <div class="chart" id="payoff" style="height:320px;margin-top:8px"></div>` }) : ""}
     ${a ? card({ title: "What if", cls: "span2", hint: "P&L in rupees if the price moves by the options' own one-standard-deviation steps; vol ±3 points in small type",
-      body: `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Price move</th>${a.horizons.map((h) => `<th>${h === 0 ? "now" : h >= Math.round(x.days) ? "at expiry" : `in ${h} days`}</th>`).join("")}</tr></thead><tbody>
-        ${a.table.map((r) => `<tr><td>${r.k === 0 ? "unchanged" : `${r.k > 0 ? "+" : "−"}${Math.abs(r.k)} sd`} <span class="muted small">${num(r.S)}</span></td>${r.cells.map((c) => `<td class="num"><span class="${c.pnl >= 0 ? "pos" : "neg"}">${pts(c.pnl)}</span><div class="muted small">${c.days < Math.round(x.days) ? `vol +3: ${pts(c.up)} · −3: ${pts(c.down)}` : ""}</div></td>`).join("")}</tr>`).join("")}</tbody></table></div>
+      body: `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Price move</th>${a.horizons.map((h) => `<th>${h === 0 ? "now" : h >= Math.round(D) ? "at expiry" : `in ${h} days`}</th>`).join("")}</tr></thead><tbody>
+        ${a.table.map((r) => `<tr><td>${r.k === 0 ? "unchanged" : `${r.k > 0 ? "+" : "−"}${Math.abs(r.k)} sd`} <span class="muted small">${num(r.S)}</span></td>${r.cells.map((c) => `<td class="num"><span class="${c.pnl >= 0 ? "pos" : "neg"}">${pts(c.pnl)}</span><div class="muted small">${c.days < Math.round(D) ? `vol +3: ${pts(c.up)} · −3: ${pts(c.down)}` : ""}</div></td>`).join("")}</tr>`).join("")}</tbody></table></div>
         <p class="muted small" style="margin-top:8px">One standard deviation to expiry is about ${pct(a.sd, 1)} (${num(a.F * a.sd)} points), from the at-the-money IV of ${pct(ivAtm, 1)}. Prices are model prices from the close's smile, before costs and slippage.</p>` }) : ""}
   </div>`;
   const redo = () => symStrategy(el, d, u);
+  const src = $("#stSrc");
+  if (src) src.onchange = () => { st.src = src.value; redo(); };
+  // re-priced as the live smile moves: at most every 30 seconds, and never while a control in the lab has the focus
+  st.drawnAt = Date.now();
+  window.MLStrategyLive = () => {
+    if (!el.isConnected || st.src === "close") return;
+    const L2 = window.MLLive && MLLive.state, r2 = L2 && L2.mode === "live" ? (L2.reads || {})[u.symbol] : null;
+    const can = !!(r2 && (r2.expiries || []).some((e) => e.ok && e.expiry === x.expiry && (e.smile || []).length >= 3));
+    if (!can && !useLive) return;                                              // nothing live for this expiry, and the lab is already on the close
+    if (Date.now() - st.drawnAt < 30000 || (document.activeElement && el.contains(document.activeElement))) return;
+    redo();
+  };
   $("#stExp").onchange = (e) => { st.exp = +e.target.value; st.legs = null; redo(); };
   $("#stPreset").onchange = (e) => { st.preset = e.target.value; st.legs = null; redo(); };
-  $("#stAdd").onclick = () => { st.legs.push({ right: "CE", K: x.strike.reduce((b, k) => (Math.abs(k - x.F) < Math.abs(b - x.F) ? k : b), x.strike[0]), lots: 1 }); redo(); };
+  $("#stAdd").onclick = () => { st.legs.push({ right: "CE", K: x.strike.reduce((b, k) => (Math.abs(k - F) < Math.abs(b - F) ? k : b), x.strike[0]), lots: 1 }); redo(); };
   $$("[data-del]", el).forEach((b) => b.onclick = () => { st.legs.splice(+b.dataset.del, 1); redo(); });
   $$("[data-f]", el).forEach((c) => c.onchange = () => {
     const l = st.legs[+c.dataset.i], f = c.dataset.f;

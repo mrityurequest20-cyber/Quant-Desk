@@ -620,6 +620,48 @@
       "These are model prices from the close; a real fill pays the spread, and costs come on top."]);
   };
 
+  // positioning through the day (live-ui.js drawPos): the relay's rows, a minute each
+  const firstLast = (v) => { const i = v.findIndex(fin), j = v.length - 1 - [...v].reverse().findIndex(fin); return i < 0 ? null : { a: v[i], b: v[j], i, j }; };
+  const bigN = (x) => { const a = Math.abs(x); return a >= 1e7 ? (x / 1e7).toFixed(2) + " cr" : a >= 1e5 ? (x / 1e5).toFixed(2) + " L" : num(x); };
+  E.livePosOi = (o) => {
+    const xs = xcat(o) || [], c = firstLast(series(o, "Call OI") || []), p = firstLast(series(o, "Put OI") || []), r = firstLast(series(o, "Put/call ratio") || []);
+    if (!c || !p) return R();
+    const dc = c.b - c.a, dp = p.b - p.a;
+    return R([
+      `Since ${xs[c.i]}, call open interest ${dc >= 0 ? "rose" : "fell"} by ${bigN(Math.abs(dc))} to ${bigN(c.b)}, and put open interest ${dp >= 0 ? "rose" : "fell"} by ${bigN(Math.abs(dp))} to ${bigN(p.b)} (at ${xs[c.j]}).`,
+      r ? `The put/call ratio went from ${r.a.toFixed(2)} to ${r.b.toFixed(2)}.` : "",
+    ], [
+      dp > 0 && dp > Math.abs(dc) ? "Puts are being added faster than calls: in India that is mostly put writing, sellers betting the price holds above their strikes." :
+        dc > 0 && dc > Math.abs(dp) ? "Calls are being added faster than puts: mostly call writing, sellers betting the price stays below their strikes." :
+        dc < 0 && dp < 0 ? "Both sides are shrinking: positions are being closed, often before an expiry or after a move." : "Calls and puts are changing about evenly.",
+      "Open interest says how many contracts are open, not who is long: read it with the walls and the price, not as a direction call.",
+    ], ["A put/call ratio crossing 1 during the day, or one side jumping in a few minutes, is worth a look at the walls below."]);
+  };
+  E.livePosLvl = (o) => {
+    const xs = xcat(o) || [], px = firstLast(series(o, "Price") || []), cw = series(o, "Call wall") || [], pw = series(o, "Put wall") || [], mp = firstLast(series(o, "Max pain") || []);
+    if (!px) return R();
+    const moves = (v) => { let n = 0, last = null; v.forEach((x) => { if (fin(x)) { if (last !== null && x !== last) n += 1; last = x; } }); return { n, last }; };
+    const c = moves(cw), q = moves(pw);
+    return R([
+      `At ${xs[px.j]} the price is ${num(px.b)}${fin(c.last) ? `, the call wall ${num(c.last)} (${spct(c.last / px.b - 1, 1)} away)` : ""}${fin(q.last) ? ` and the put wall ${num(q.last)} (${spct(q.last / px.b - 1, 1)})` : ""}.`,
+      `Today the call wall moved ${c.n} time${c.n === 1 ? "" : "s"} and the put wall ${q.n} time${q.n === 1 ? "" : "s"} on the chart${mp ? `; max pain is ${num(mp.b)}` : ""}.`,
+    ], [
+      "The walls are the strikes with the most open calls above the price and the most open puts below it: where option sellers have the most at stake. A wall that moves with the price shows sellers rolling their positions.",
+      "Walls are often talked about as support and resistance; they are where positions sit, not a guarantee the price stops there.",
+    ], ["A call wall moving up (or a put wall moving down) through the day: sellers giving room. The list under the chart gives the minute it happened."]);
+  };
+  E.livePosFut = (o) => {
+    const xs = xcat(o) || [], fu = firstLast(series(o, "Future") || []), oi = firstLast(series(o, "Open interest") || []);
+    if (!fu || !oi) return R();
+    const dp = fu.b / fu.a - 1, doi = oi.b / oi.a - 1, lab = root.LiveCore ? root.LiveCore.buildup(dp, doi) : null;
+    return R([
+      `Since ${xs[fu.i]}, the future moved ${spct(dp, 2)} (${num(fu.a, 1)} → ${num(fu.b, 1)}) and its open interest ${spct(doi, 1)} (${bigN(oi.a)} → ${bigN(oi.b)}).`,
+      lab ? `Over the day so far that reads as ${lab.toLowerCase()}.` : "",
+    ], [
+      "Price and open interest together: new money pushing the price (build-up) or old positions being closed (covering and unwinding). The read against the last close is in the line above the chart.",
+    ], ["A change in the read through the day, listed under the chart with its minute, is the moment positioning turned."]);
+  };
+
   E.liveIntra = (o) => {
     const xs = xcat(o), st = series(o, "Straddle"), iv = series(o, "Implied vol");
     const s = stats(st, 0, (st || []).length - 1), v = stats(iv, 0, (iv || []).length - 1);

@@ -106,3 +106,44 @@ def test_the_cli_command_runs_end_to_end_on_an_empty_corpus(tmp_path):
                         "--mode", "estimate"], capture_output=True, text=True, env={**__import__("os").environ, "ANTHROPIC_API_KEY": "x"})
     assert r.returncode == 0, r.stderr
     assert "0 stories to label" in r.stdout
+
+
+def test_a_batch_still_running_when_the_job_stops_is_collected_next_run_never_sent_again(tmp_path):
+    stories = pd.concat([corpus().iloc[[0]].assign(id=f"s{k}") for k in range(6)], ignore_index=True)
+    reqs = L.requests_for(stories, L.HAIKU, per=1)
+    fb = FakeBatches()
+    slow = {"on": True}
+    orig = fb.retrieve
+    fb.retrieve = lambda bid: NS(processing_status="in_progress") if slow["on"] and bid == "b2" else orig(bid)
+    client = NS(messages=NS(batches=fb))
+    pushes = []
+    run = L.Run(tmp_path, L.HAIKU)
+    L.label(client, reqs, run, cap_usd=10, tranche=2, say=lambda *a: None, sleep=lambda s: None, max_wait_s=120,
+            on_save=lambda: pushes.append(len(run.done)))
+    assert len(run.done) == 2 and run.state["pending"]["id"] == "b2" and len(fb.created) == 2      # stopped while b2 ran
+    assert pushes and pushes[0] == 0                                                              # pushed the moment b1 was sent
+    slow["on"] = False                                                                            # the batch finishes meanwhile
+    again = L.Run(tmp_path, L.HAIKU)
+    assert again.state["pending"]["id"] == "b2"                                                   # the state on disk remembers it
+    L.label(client, reqs, again, cap_usd=10, tranche=2, say=lambda *a: None, sleep=lambda s: None)
+    sent = [r["custom_id"] for b in fb.created for r in b]
+    assert len(sent) == len(set(sent)) == 6 and len(again.done) == 6 and "pending" not in again.state
+    assert len(again.state["batches"]) == 3                                                       # paid once per batch
+
+
+def test_no_tranche_starts_once_the_time_budget_is_spent(tmp_path):
+    stories = pd.concat([corpus().iloc[[0]].assign(id=f"s{k}") for k in range(6)], ignore_index=True)
+    reqs = L.requests_for(stories, L.HAIKU, per=1)
+    fb = FakeBatches()
+    t = {"now": 0.0}
+    def tick(s):
+        t["now"] += s
+    fb_retrieve = fb.retrieve
+    def retrieve(bid):
+        t["now"] += 400
+        return fb_retrieve(bid)
+    fb.retrieve = retrieve
+    run = L.Run(tmp_path, L.HAIKU)
+    L.label(NS(messages=NS(batches=fb)), reqs, run, cap_usd=10, tranche=2, say=lambda *a: None, sleep=tick,
+            budget_s=500, clock=lambda: t["now"])
+    assert len(fb.created) == 2 and len(run.done) == 4                                            # the third tranche never started

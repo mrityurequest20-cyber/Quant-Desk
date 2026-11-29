@@ -40,6 +40,11 @@ def main(argv=None) -> int:
     nl.add_argument("--cap", type=float, default=0.0, help="dollars this run may spend (run, audit)")
     nl.add_argument("--audit-n", type=int, default=1500)
     nl.add_argument("--release", default="", help="pull the corpus from / push labels to these releases: corpus,labels")
+    ns = sub.add_parser("news-student", help="news P4: the free local model that learns Claude's labels and labels new news")
+    ns.add_argument("--corpus", type=Path, required=True)
+    ns.add_argument("--out", type=Path, required=True)
+    ns.add_argument("--mode", choices=["train", "label"], required=True)
+    ns.add_argument("--release", default="", help="pull the corpus from / push the model and labels to these releases: corpus,labels")
     sub.add_parser("news-probe", help="news P0: which news sources answer from here, how far back, and whether the Anthropic key works")
     pm = sub.add_parser("premarket", help="the morning snapshot: GIFT NIFTY and the overnight cues, through the nightly model")
     pm.add_argument("--site", type=Path, required=True, help="the published site folder (its data/premarket_model.json is read, data/premarket.json written)")
@@ -87,6 +92,8 @@ def main(argv=None) -> int:
         return 0
     if a.cmd == "news-label":
         return _news_label(a)
+    if a.cmd == "news-student":
+        return _news_student(a)
     if a.cmd == "news-probe":
         from .news.probe import main as news_probe_main
         return news_probe_main()
@@ -135,6 +142,51 @@ def main(argv=None) -> int:
     return 0
 
 
+
+
+def _news_student(a) -> int:
+    """train: fit the student on Haiku's labels, grade it against the Opus audit, save the model and its report.
+    label: label every story neither Claude nor the student has labelled yet (free, no API), appended to labels_student.jsonl."""
+    from .news import corpus as NC, label as NL, student as SM
+    a.out.mkdir(parents=True, exist_ok=True)
+    store = None
+    if a.release:
+        from quantdesk.data.warehouse import ReleaseStore
+        c_tag, l_tag = (a.release.split(",") + ["news-labels"])[:2]
+        cs, store = ReleaseStore(c_tag), ReleaseStore(l_tag)
+        cs.pull(a.corpus, [n for n in cs.assets() if n.endswith(".parquet")])
+        want = ["labels_haiku.jsonl", "labels_opus.jsonl", "labels_student.jsonl", "student.joblib", "student_report.json"]
+        store.pull(a.out, [n for n in store.assets() if n in want])
+    stories = NL.select(NC.Corpus(a.corpus).read())
+    haiku, opus = SM.teacher(a.out / "labels_haiku.jsonl"), SM.teacher(a.out / "labels_opus.jsonl")
+    if a.mode == "train":
+        if len(haiku) < 1000:
+            print(f"only {len(haiku)} teacher labels: nothing to learn from yet")
+            return 1
+        m, rep = SM.train_and_grade(stories, haiku, opus if len(opus) else None)
+        m.save(a.out / "student.joblib")
+        (a.out / "student_report.json").write_text(json.dumps(rep, indent=1))
+        print(json.dumps(rep, indent=1))
+        files = ["student.joblib", "student_report.json"]
+    else:
+        if not (a.out / "student.joblib").exists():
+            print("no trained student yet")
+            return 1
+        rep = json.loads((a.out / "student_report.json").read_text()) if (a.out / "student_report.json").exists() else {}
+        if not rep.get("gate", {}).get("ship", False):
+            print("the student has not passed its grade against the Opus audit: not labelling (see student_report.json)")
+            return 1
+        done = set(haiku.index) | set(SM.teacher(a.out / "labels_student.jsonl").index)
+        new = stories[~stories["id"].isin(done)]
+        labs = SM.Student.load(a.out / "student.joblib").predict(new)
+        with (a.out / "labels_student.jsonl").open("a") as f:
+            for lab in labs:
+                f.write(json.dumps(lab, ensure_ascii=False) + "\n")
+        print(f"{len(new)} new stories labelled by the student")
+        files = ["labels_student.jsonl"]
+    if store:
+        store.push(a.out, files)
+    return 0
 
 
 def _news_label(a) -> int:
@@ -195,11 +247,11 @@ def _news_label(a) -> int:
     other = NL.total_spent(a.out, but=run.state_path.name)
     cap = min(a.cap, NL.TOTAL_BUDGET - other)                 # the owner's $13 covers labels, audit and briefs together
     print(f"cap for this run ${cap:.2f} (the rest of the job has spent ${other:.4f} of ${NL.TOTAL_BUDGET:.2f})")
-    try:
-        print(json.dumps(NL.label(client, reqs, run, cap), indent=1))
+    push = (lambda: stores["l"].push(a.out, run.files())) if "l" in stores else (lambda: None)
+    try:                                  # labels and spend are pushed after every tranche; the job has 360 minutes, the run stops starting tranches at 320
+        print(json.dumps(NL.label(client, reqs, run, cap, budget_s=320 * 60, on_save=push), indent=1))
     finally:
-        if "l" in stores:
-            stores["l"].push(a.out, run.files())
+        push()
     return 0
 
 if __name__ == "__main__":

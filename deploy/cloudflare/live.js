@@ -20,6 +20,7 @@ import { Series, shardKeys, FLUSH_MS } from "./series.js";
 import { PaperBook, cleanOrder, cleanResult, cleanState, MAX_LAB, MAX_SHADOW } from "./paper.js";
 import { NewsBook } from "./news.js";
 import { McxHistBook } from "./mcxhist.js";
+import { PosBook } from "./posbook.js";
 import { AlertBook } from "./alertbook.js";
 import { Candles, candleKeys, cleanDepth } from "./candles.js";
 import { SOURCES, PUSH_SOURCES, parseRoutes, pick, rank, freshest } from "./routes.js";
@@ -227,6 +228,13 @@ export async function handleLive(request, env) {
 		if (!SYMBOL.test(name)) return reply(400, { error: "not an instrument name" });
 		return stub.fetch("https://live/series?name=" + encodeURIComponent(name));
 	}
+	if (url.pathname === "/live/positioning") {                                       // MarketLens: the day's positioning, a row a minute (posbook.js)
+		if (request.method !== "GET") return reply(405, { error: "GET only" });
+		if (!(await same(bearer(request), String(env.LIVE_READ_TOKEN).trim()))) return reply(401, { error: "no" });
+		const name = url.searchParams.get("name") || "";
+		if (name && !SYMBOL.test(name)) return reply(400, { error: "not an instrument name" });
+		return stub.fetch("https://live/positioning" + (name ? "?name=" + encodeURIComponent(name) : ""));
+	}
 	if (url.pathname === "/live/candles") {
 		if (request.method !== "GET") return reply(405, { error: "GET only" });
 		if (!(await same(bearer(request), String(env.LIVE_READ_TOKEN).trim()))) return reply(401, { error: "no" });
@@ -381,6 +389,7 @@ export class LiveBoard {
 		this.quotes = new Map();                    // name -> {z?: quote, k?: quote}, each with `at`
 		this.news = new NewsBook(state);            // the news digest (news.js)
 		this.mcxhist = new McxHistBook(state);      // MCX daily history for MarketLens (mcxhist.js)
+		this.pos = new PosBook();                    // MarketLens: positioning through the day, a row a minute (posbook.js)
 		this.alerts = new AlertBook(state);         // MarketLens alerts: the owner's rules and what was sent today (alertbook.js)
 		this.book = new PaperBook(state);           // the paper-order queue and account (paper.js): same object, its own storage keys
 		this.series = new Series();                 // one close a minute per instrument, for the app's chart (series.js); stored in shards
@@ -406,6 +415,7 @@ export class LiveBoard {
 			const u = cleanUniverse(await state.storage.get("universe"));                    // re-validated on every reload: storage is not trusted either
 			if (u) this.universe = u;
 			try { this.series.load(await state.storage.get(shardKeys())); } catch (e) { /* no chart history: the board still starts */ }
+			try { await this.pos.load(state.storage); } catch (e) { /* no positioning rows: the day builds again from here */ }
 			try { this.candles.load(await state.storage.get(candleKeys())); } catch (e) { /* no candles yet today: they build again from here */ }
 			try { this.loadBoard(await state.storage.get(boardKeys()), this.now()); } catch (e) { /* no stored board: it fills again as instruments tick */ }
 			try {                                                                            // the tally survives an eviction or a deploy: a restart must not cost the day its number
@@ -525,6 +535,7 @@ export class LiveBoard {
 		let delay = 60000, rearm = true;
 		try {
 			this.prune(t0);
+			this.recordPositions(t0);
 			await this.maybeFlush(t0);
 			if (!this.kotakConfigured()) { this.k.status = "off"; rearm = false; }
 			else if (!this.universe) this.k.status = "no universe";
@@ -707,7 +718,14 @@ export class LiveBoard {
 		try { await this.series.flush(this.state.storage); } catch (e) { /* the shards stay marked and the next flush tries again */ }
 		try { await this.candles.flush(this.state.storage); } catch (e) { /* likewise */ }
 		try { await this.flushBoard(this.state.storage); } catch (e) { /* the shards stay marked and the next flush tries again */ }
+		try { await this.pos.maybeFlush(this.state.storage, now); } catch (e) { /* the rows stay marked and the next flush tries again */ }
 		try { await this.state.storage.put("agree", { today: this.agree, days: this.agreeDays }); } catch (e) { /* the in-memory tally still stands */ }
+	}
+
+	// MarketLens's positioning rows: once a minute at most, from the board as it stands (posbook.js). Never raises: a chart is not worth the board.
+	recordPositions(now) {
+		if (Math.floor(now / 60000) === this.pos.lastMinute) return;
+		try { this.pos.record(this.snapshot(now).quotes, now); } catch (e) { this.pos.lastMinute = Math.floor(now / 60000); }
 	}
 
 	async fetch(request) {
@@ -715,11 +733,13 @@ export class LiveBoard {
 		const now = this.now();
 		const url = new URL(request.url), path = url.pathname;
 		if (now - this.lastPrune > 5 * 60000) this.prune(now);                                  // also when only Kite is pushing and no alarm runs
+		this.recordPositions(now);
 		await this.maybeFlush(now);
 		await this.arm().catch(() => {});
 		if (path === "/news" || path === "/news/ingest") return this.news.handle(request, url, now);              // the news digest (news.js)
 		if (path.startsWith("/alerts/")) return this.alerts.handle(request, url, now);           // MarketLens alerts (alertbook.js)
 		if (path === "/mcxhist" || path === "/mcxhist/ingest") return this.mcxhist.handle(request, url, now);   // MCX daily history (mcxhist.js)
+		if (path === "/positioning") return this.pos.handle(request, url, now);                 // the day's positioning (posbook.js)
 		if (path.startsWith("/paper/")) return this.book.handle(request, url, now);              // the paper-order queue (paper.js)
 		if (request.method === "POST" && path === "/push") {                                    // Kite, from the recorder
 			const { quotes, dropped, src } = await request.json();
