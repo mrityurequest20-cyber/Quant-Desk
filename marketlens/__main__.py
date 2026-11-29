@@ -189,7 +189,16 @@ def _news_teachers(a) -> int:
     per = a.minutes * 60 / len(live)
     import concurrent.futures as cf
     with cf.ThreadPoolExecutor(max_workers=len(live)) as ex:          # the providers' rate limits are separate: they label side by side
-        futs = {ex.submit(NT.label_with, p, v["model"], stories, a.out, a.minutes * 60): p for p, v in live.items()}
+        import threading
+        lock = threading.Lock()
+        def push(path):
+            if store and path.exists():
+                with lock:                                            # one upload at a time
+                    try:
+                        store.push(a.out, [path.name])
+                    except Exception as e:                            # noqa: BLE001 - the next save tries again
+                        print(f"push of {path.name} failed ({type(e).__name__})")
+        futs = {ex.submit(NT.label_with, p, v["model"], stories, a.out, a.minutes * 60, on_save=push): p for p, v in live.items()}
         for f in cf.as_completed(futs):
             try:
                 print(json.dumps(f.result()))

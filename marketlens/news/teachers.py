@@ -139,7 +139,7 @@ def _json_of(text: str) -> str:
 
 
 def label_with(provider: str, model: str, stories: pd.DataFrame, out: Path, budget_s: float, session=None,
-               say=print, sleep=time.sleep, clock=time.monotonic) -> dict:
+               say=print, sleep=time.sleep, clock=time.monotonic, on_save=lambda path: None, save_every_s: float = 600) -> dict:
     """Label `stories` (in order) with one provider until the time budget runs out; resumable (labels_<provider>.jsonl)."""
     import requests
     session = session or requests.Session()
@@ -149,8 +149,11 @@ def label_with(provider: str, model: str, stories: pd.DataFrame, out: Path, budg
     todo = stories[~stories["id"].isin(done)]
     gap = 60.0 / spec["rpm"]
     t0, n_ok, n_req, n_bad, wait = clock(), 0, 0, 0, gap
-    i, limited = 0, 0
+    i, limited, saved_at = 0, 0, clock()
     while i < len(todo):
+        if clock() - saved_at > save_every_s:                     # pushed as it goes: a cancel or a timeout loses minutes, not hours
+            on_save(path)
+            saved_at = clock()
         if clock() - t0 > budget_s:
             break
         part = todo.iloc[i:i + PER_REQUEST]
@@ -186,6 +189,7 @@ def label_with(provider: str, model: str, stories: pd.DataFrame, out: Path, budg
         n_ok += len(labs)
         i += PER_REQUEST
         sleep(gap)
+    on_save(path)
     say(f"  {provider} ({model}): {n_ok} labels in {n_req} requests, {n_bad} failed; {len(done) + n_ok} in all")
     return {"provider": provider, "model": model, "new": n_ok, "total": len(done) + n_ok, "requests": n_req, "failed": n_bad}
 
