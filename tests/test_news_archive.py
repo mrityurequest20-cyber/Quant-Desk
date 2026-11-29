@@ -247,7 +247,12 @@ def test_the_archive_step_merges_several_runs_and_refuses_other_shapes(cfg, tmp_
 
 def test_the_digest_stays_read_only_and_only_this_repos_dispatched_digest_feeds_the_archive():
     news = yaml.safe_load(Path(".github/workflows/news.yml").read_text())
-    assert news["permissions"] == {"contents": "read"} and list(news["jobs"]) == ["digest"]
+    assert news["permissions"] == {"contents": "read"} and list(news["jobs"]) == ["digest", "live-labels"]
+    assert "permissions" not in news["jobs"]["digest"]                                    # the digest itself stays read-only
+    hand = news["jobs"]["live-labels"]                                                     # the hand-off: may only start the live labeller
+    assert hand["needs"] == "digest" and hand["permissions"] == {"actions": "write"} and len(hand["steps"]) == 1
+    run = hand["steps"][0]["run"]
+    assert run.startswith("gh workflow run marketlens-news-live.yml ") and "secrets." not in str(hand) and "checkout" not in str(hand)
     up = [s for s in news["jobs"]["digest"]["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact")]
     assert len(up) == 1 and up[0]["with"]["path"] == "runtime/news/archive.json" and up[0]["with"]["retention-days"] == 1 and up[0]["continue-on-error"] is True
     raw = Path(".github/workflows/news-archive.yml").read_text()

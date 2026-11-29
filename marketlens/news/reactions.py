@@ -5,7 +5,8 @@ For every (story, instrument) pair: map the story to the first price that could 
   * ret       the instrument's log return over the reaction window
   * ar        the abnormal return: ret less beta x NIFTY's return over the same window (indices: ret itself)
   * z         ar in units of the instrument's own typical move (the 60-session std of daily abnormal returns)
-  * vs_priced |ret| against the move options priced at the last close before the story (front ATM IV x sqrt(n/252))
+  * vs_priced |ret| against the move options priced at the last close before the story (front ATM IV x sqrt(calendar
+              days / 365), the clock the IV itself is read on: a weekend is priced)
   * d_iv      the change in front ATM IV over the window (vol points), and d_iv_z against its typical change
   * d_rr      the change in the 25-delta risk reversal (skew)
   * oi_chg    the change in futures open interest, and the build-up it makes with the price (long / short build-up,
@@ -93,7 +94,8 @@ def react(p: pd.DataFrame, nifty: pd.Series | None, ts, quality: str, is_index: 
     iv0 = p["iv_front"].iat[b] if "iv_front" in p else np.nan
     if np.isfinite(iv0) and iv0 > 0:
         out["iv0"] = float(iv0)
-        out["vs_priced"] = float(abs(ret) / (iv0 * np.sqrt(n / 252)))
+        cal = max((s[e] - s[b]).days, 1)                             # the IV is on calendar time (vol.py: T = days / 365),
+        out["vs_priced"] = float(abs(ret) / (iv0 * np.sqrt(cal / 365)))  # so a Friday-to-Monday window prices three days, not one
         iv1 = p["iv_front"].iat[e]
         if np.isfinite(iv1):
             out["d_iv"] = float(iv1 - iv0)

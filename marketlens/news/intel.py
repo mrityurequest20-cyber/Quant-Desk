@@ -43,14 +43,6 @@ def _r(x, d=4):
     return None if x is None or (isinstance(x, float) and not math.isfinite(x)) else round(float(x), d)
 
 
-def _binom_p(k: int, n: int) -> float:
-    """Two-sided p of k successes in n at one half (normal approximation, continuity-corrected)."""
-    if n == 0:
-        return 1.0
-    z = (abs(k - n / 2) - 0.5) / math.sqrt(n / 4)
-    return float(min(1.0, math.erfc(max(z, 0) / math.sqrt(2))))
-
-
 def _group_stats(g: pd.DataFrame) -> dict | None:
     z = g["z"].dropna()
     if len(z) < MIN_N:
@@ -98,8 +90,27 @@ def _direction_tests(g: pd.DataFrame) -> dict:
             out[name] = {"n": int(len(d))}
             continue
         hit = (d["view"] == "up") == (d[col] > 0)
-        out[name] = {"n": int(len(hit)), "hit": _r(hit.mean(), 3), "p": _r(_binom_p(int(hit.sum()), len(hit)), 5)}
+        out[name] = {"n": int(len(hit)), "hit": _r(hit.mean(), 3), "p": _r(_hit_p(d["view"] == "up", d[col] > 0, d), 5)}
     return out
+
+
+def _hit_p(up_view: pd.Series, went_up: pd.Series, d: pd.DataFrame) -> float:
+    """Two-sided p that the reads call the direction better (or worse) than chance, where chance is not one half: with
+    a share s of 'up' reads and a share u of rises, reads unrelated to the outcome still hit s*u + (1-s)*(1-u) (a rising
+    market and mostly bullish headlines would pass a test against one half with no skill at all). Stories on the same
+    day share that day's market, so the sample counts at most one case per day."""
+    n = len(up_view)
+    if n == 0:
+        return 1.0
+    s_, u = float(up_view.mean()), float(went_up.mean())
+    e = s_ * u + (1 - s_) * (1 - u)
+    if not 0 < e < 1:
+        return 1.0
+    days = pd.to_datetime(d["ts"], utc=True).dt.tz_convert("Asia/Kolkata").dt.date.nunique() if "ts" in d else n
+    ne = max(min(n, int(days)), 1)
+    h = float((up_view == went_up).mean())
+    z = (abs(h - e) - 0.5 / n) / math.sqrt(e * (1 - e) / ne)
+    return float(min(1.0, math.erfc(max(z, 0) / math.sqrt(2))))
 
 
 def _decide_direction(groups: dict, q: float = 0.05) -> None:

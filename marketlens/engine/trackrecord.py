@@ -51,13 +51,20 @@ def features(panel: pd.DataFrame) -> pd.DataFrame:
     return f
 
 
-def _share_test(hits: int, n: int, base: float, h: int = 1) -> float | None:
+def _share_test(hits: int, n: int, base: float, h: int = 1, dates: int | None = None) -> float | None:
     """z of an observed share against a base share (binomial). Overlapping h-session windows are not independent, so the
-    test counts n / h cases: an honest, conservative effective sample (instruments moving together make it more so)."""
+    test counts n / h cases. Instruments pooled on the same dates are not independent either (a market-wide day moves
+    them all): the sample is capped at the distinct dates / h, as if every instrument on a date were one case. The
+    truth lies between; the cap is the conservative end."""
     if base is None or n < 30 or not 0 < base < 1:
         return None
-    ne = max(n / max(h, 1), 1)
+    ne = max(min(n, dates if dates else n) / max(h, 1), 1)
     return (hits / n - base) / math.sqrt(base * (1 - base) / ne)
+
+
+def _nd(f: pd.DataFrame) -> int:
+    """The distinct dates behind a pooled sample."""
+    return int(pd.Index(f.index).nunique())
 
 
 def _verdict(z: float | None, want: int, n: int) -> str:
@@ -70,8 +77,8 @@ def _verdict(z: float | None, want: int, n: int) -> str:
     return "no edge over the base rate"
 
 
-def _claim(cid, reading, test, n, share, base, want, extra=None, unit="share", h=1):
-    z = _share_test(round(share * n), n, base, h) if share is not None else None
+def _claim(cid, reading, test, n, share, base, want, extra=None, unit="share", h=1, dates=None):
+    z = _share_test(round(share * n), n, base, h, dates) if share is not None else None
     return {"id": cid, "reading": reading, "test": test, "n": int(n), "share": share, "base": base, "z": z,
             "verdict": _verdict(z, want, n), "unit": unit, **(extra or {})}
 
@@ -94,7 +101,7 @@ def study(panels: dict[str, pd.DataFrame], since: pd.Timestamp = SPLIT) -> dict:
     # 1. "option sellers are usually paid a premium": IV30 above the realised vol of the next 21 sessions
     d = F.dropna(subset=["iv30", "frv21"])
     out.append(_claim("vrp", "Options usually price more movement than then happens",
-                      "IV30 above the volatility of the next 21 sessions", len(d), float((d.iv30 > d.frv21).mean()) if len(d) else None, 0.5, +1, h=21))
+                      "IV30 above the volatility of the next 21 sessions", len(d), float((d.iv30 > d.frv21).mean()) if len(d) else None, 0.5, +1, h=21, dates=_nd(d)))
 
     # 2. "options are rich / cheap" against the past month: does it tell which way the next month goes?
     rich, cheap = d[d.gap > 0.005], d[d.gap < -0.005]
@@ -102,11 +109,11 @@ def study(panels: dict[str, pd.DataFrame], since: pd.Timestamp = SPLIT) -> dict:
     out.append(_claim("cheap", "\"Options are cheap\" (IV30 below last month's movement)",
                       "the next 21 sessions then move more than IV30 priced", len(cheap),
                       float((cheap.frv21 > cheap.iv30).mean()) if len(cheap) else None, base, +1,
-                      {"base_label": "all days"}, h=21))
+                      {"base_label": "all days"}, h=21, dates=_nd(cheap)))
     out.append(_claim("rich", "\"Options are expensive\" (IV30 above last month's movement)",
                       "the next 21 sessions then move less than IV30 priced", len(rich),
                       float((rich.frv21 < rich.iv30).mean()) if len(rich) else None, 1 - base if base is not None else None, +1,
-                      {"base_label": "all days"}, h=21))
+                      {"base_label": "all days"}, h=21, dates=_nd(rich)))
 
     # 3. "quiet spells tend to end with bigger moves": RV5/RV63 < 0.6, then the next 10 sessions move more than the last 5
     q = F.dropna(subset=["comp", "frv10", "rv5"])
@@ -114,12 +121,12 @@ def study(panels: dict[str, pd.DataFrame], since: pd.Timestamp = SPLIT) -> dict:
     base_q = float((q.frv10 > q.rv5).mean()) if len(q) else None
     out.append(_claim("quiet", "\"Quiet weeks usually get livelier\"",
                       "after a quiet week (RV5 under 0.6× RV63) the next 10 sessions move more than the quiet week", len(quiet),
-                      float((quiet.frv10 > quiet.rv5).mean()) if len(quiet) else None, base_q, +1, {"base_label": "all weeks"}, h=10))
+                      float((quiet.frv10 > quiet.rv5).mean()) if len(quiet) else None, base_q, +1, {"base_label": "all weeks"}, h=10, dates=_nd(quiet)))
     # the stricter reading: bigger than the instrument's normal (RV63), not just bigger than an unusually quiet week
     base_q2 = float((q.frv10 > q.rv63).mean()) if len(q) else None
     out.append(_claim("quiet2", "\"...but calm tends to last\" (the app used to say quiet spells end in bigger moves)",
                       "after a quiet week the next 10 sessions stay below the instrument's usual (RV63)", len(quiet),
-                      float((quiet.frv10 <= quiet.rv63).mean()) if len(quiet) else None, 1 - base_q2 if base_q2 is not None else None, +1, {"base_label": "all weeks"}, h=10))
+                      float((quiet.frv10 <= quiet.rv63).mean()) if len(quiet) else None, 1 - base_q2 if base_q2 is not None else None, +1, {"base_label": "all weeks"}, h=10, dates=_nd(quiet)))
 
     # 4. high IV rank comes down: IV30 in the top fifth of its year is lower ten sessions later
     v = F.dropna(subset=["iv_p", "iv30", "iv30_10"])
@@ -127,13 +134,13 @@ def study(panels: dict[str, pd.DataFrame], since: pd.Timestamp = SPLIT) -> dict:
     base_v = float((v.iv30_10 < v.iv30).mean()) if len(v) else None
     out.append(_claim("ivrank", "High IV (top fifth of its year) tends to come down",
                       "IV30 is lower ten sessions later", len(hi), float((hi.iv30_10 < hi.iv30).mean()) if len(hi) else None,
-                      base_v, +1, {"base_label": "all days"}, h=10))
+                      base_v, +1, {"base_label": "all days"}, h=10, dates=_nd(hi)))
 
     # 5. the priced move: one implied standard deviation over five sessions should hold about 68% of weeks
     m = F.dropna(subset=["iv30", "r5"])
     sd5 = m.iv30 * math.sqrt(7 / 365)
     inside = float((m.r5.abs() <= sd5).mean()) if len(m) else None
-    z5 = _share_test(round(inside * len(m)), len(m), 0.6827, 5) if inside is not None else None
+    z5 = _share_test(round(inside * len(m)), len(m), 0.6827, 5, _nd(m)) if inside is not None else None
     out.append({"id": "move", "reading": "The expected move (one standard deviation from IV)",
                 "test": "the next five sessions stay inside ±1 sd about 68% of the time", "n": int(len(m)), "share": inside, "base": 0.6827,
                 "z": z5, "unit": "share",
@@ -146,7 +153,7 @@ def study(panels: dict[str, pd.DataFrame], since: pd.Timestamp = SPLIT) -> dict:
     base_up = float((pc.r5 > 0).mean()) if len(pc) else None
     for lab, sel, txt in (("pcr_hi", pc[pc.pcr_p >= 0.9], "PCR in the top tenth of its year"), ("pcr_lo", pc[pc.pcr_p <= 0.1], "PCR in the bottom tenth of its year")):
         share = float((sel.r5 > 0).mean()) if len(sel) else None
-        z = _share_test(round(share * len(sel)), len(sel), base_up, 5) if share is not None else None
+        z = _share_test(round(share * len(sel)), len(sel), base_up, 5, _nd(sel)) if share is not None else None
         out.append({"id": lab, "reading": "\"PCR is crowding, not a signal\"", "test": f"{txt}: the next five sessions rise",
                     "n": int(len(sel)), "share": share, "base": base_up, "z": z, "unit": "share", "base_label": "all days",
                     "verdict": "too few cases" if z is None else "holds" if abs(z) <= 1.96 else "does not hold"})
