@@ -173,7 +173,7 @@ export async function needsUniverse(env) {
 
 export async function handleLive(request, env) {
 	const url = new URL(request.url);
-	const isPaper = url.pathname.startsWith("/paper/"), isNews = url.pathname === "/news" || url.pathname === "/news/ingest";
+	const isPaper = url.pathname.startsWith("/paper/"), isNews = url.pathname === "/news" || url.pathname === "/news/ingest" || url.pathname === "/news/intel" || url.pathname === "/news/intel/ingest";
 	if (!url.pathname.startsWith("/live/") && !isPaper && !isNews) return null;
 	if (!configured(env)) {
 		let why;
@@ -278,10 +278,11 @@ async function handlePaper(request, env, url, stub) {
 	try { fwd = body !== undefined ? JSON.stringify(body) : undefined; } catch (e) { return reply(400, { error: "not valid" }); }      // absurdly deep nesting parses but cannot be written back out
 	return stub.fetch("https://live" + url.pathname + url.search, { method: request.method, ...(fwd !== undefined ? { body: fwd } : {}) });
 }
-// /news and /news/ingest: the news digest (news.js). The job (INGEST key) sends it; the app (READ key) reads it. Public headlines only.
+// /news and /news/ingest: the news digest (news.js); /news/intel and /news/intel/ingest: MarketLens's live cards for those headlines
+// (marketlens/news/live.py). The jobs (INGEST key) send them; the app (READ key) reads them. Public headlines and labels only.
 async function handleNews(request, env, url, stub) {
 	const route = request.method + " " + url.pathname;
-	const need = route === "POST /news/ingest" ? "ingest" : route === "GET /news" ? "read" : null;
+	const need = route === "POST /news/ingest" || route === "POST /news/intel/ingest" ? "ingest" : route === "GET /news" || route === "GET /news/intel" ? "read" : null;
 	if (!need) return reply(request.method === "GET" || request.method === "POST" ? 404 : 405, { error: "no such news path" });
 	if (!(await same(bearer(request), String(need === "read" ? env.LIVE_READ_TOKEN : env.LIVE_INGEST_TOKEN).trim()))) return reply(401, { error: "no" });
 	let body;
@@ -736,7 +737,7 @@ export class LiveBoard {
 		this.recordPositions(now);
 		await this.maybeFlush(now);
 		await this.arm().catch(() => {});
-		if (path === "/news" || path === "/news/ingest") return this.news.handle(request, url, now);              // the news digest (news.js)
+		if (path === "/news" || path === "/news/ingest" || path === "/news/intel" || path === "/news/intel/ingest") return this.news.handle(request, url, now);   // the digest and its cards (news.js)
 		if (path.startsWith("/alerts/")) return this.alerts.handle(request, url, now);           // MarketLens alerts (alertbook.js)
 		if (path === "/mcxhist" || path === "/mcxhist/ingest") return this.mcxhist.handle(request, url, now);   // MCX daily history (mcxhist.js)
 		if (path === "/positioning") return this.pos.handle(request, url, now);                 // the day's positioning (posbook.js)

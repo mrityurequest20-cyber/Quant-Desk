@@ -58,6 +58,13 @@ def main(argv=None) -> int:
     nd.add_argument("--candidate", default="bge-small", help="train: one of " + ", ".join(["bge-small", "e5-small", "minilm-l6"]))
     nd.add_argument("--minutes", type=float, default=270, help="train: the training time budget")
     nd.add_argument("--release", default="", help="pull the corpus from / push the model and report to these releases: corpus,labels")
+    nv = sub.add_parser("news-live", help="news P6: label the digest run's headlines and send each event's card to the relay")
+    nv.add_argument("--digest", type=Path, default=None, help="the digest run's archive.json (id, ts, title, link, source)")
+    nv.add_argument("--intel", type=Path, default=None, help="news_intel.json from the site build")
+    nv.add_argument("--out", type=Path, required=True, help="a folder for the student and live_news.json")
+    nv.add_argument("--release", default="", help="the release holding the student (news-labels)")
+    nv.add_argument("--send", action="store_true", help="only POST the cards already built in --out (live_news.json) to the relay "
+                    "(LIVE_URL, LIVE_INGEST_TOKEN); nothing is labelled and no headline text is parsed in this step")
     sub.add_parser("news-probe", help="news P0: which news sources answer from here, how far back, and whether the Anthropic key works")
     pm = sub.add_parser("premarket", help="the morning snapshot: GIFT NIFTY and the overnight cues, through the nightly model")
     pm.add_argument("--site", type=Path, required=True, help="the published site folder (its data/premarket_model.json is read, data/premarket.json written)")
@@ -111,6 +118,8 @@ def main(argv=None) -> int:
         return _news_student(a)
     if a.cmd == "news-deep":
         return _news_deep(a)
+    if a.cmd == "news-live":
+        return _news_live(a)
     if a.cmd == "news-probe":
         from .news.probe import main as news_probe_main
         return news_probe_main()
@@ -276,6 +285,57 @@ def _news_student(a) -> int:
         files = ["labels_student.jsonl"]
     if store:
         store.push(a.out, files)
+    return 0
+
+
+def _news_live(a) -> int:
+    """The live labeller (news/live.py): the student (deep if it has passed its gate, else linear if it has) labels
+    the digest run's headlines; each event gets its card from the nightly intelligence; the cards go to the relay."""
+    import os
+    from .news import live as NV, student as SM
+    a.out.mkdir(parents=True, exist_ok=True)
+    if a.send:
+        url, token = (os.environ.get("LIVE_URL") or "").strip(), (os.environ.get("LIVE_INGEST_TOKEN") or "").strip()
+        f = a.out / "live_news.json"
+        if not (url and token) or not f.exists():
+            print("news-live --send needs LIVE_URL, LIVE_INGEST_TOKEN and the cards (live_news.json) built by an earlier step")
+            return 1
+        try:
+            out = json.loads(f.read_text())
+            if not (isinstance(out, dict) and out.get("v") == 1 and isinstance(out.get("cards"), list) and len(out["cards"]) <= NV.MAX_CARDS):
+                raise ValueError("not the cards file")
+            ans = NV.push(out, url, token)
+        except (RuntimeError, ValueError) as e:
+            print(f"news-live: {e}")
+            return 1
+        print(f"news-live: sent to the relay ({ans.get('n', '?')} cards held)")
+        return 0
+    if a.digest is None:
+        print("news-live needs --digest (or --send)")
+        return 1
+    if a.release:
+        from quantdesk.data.warehouse import ReleaseStore
+        store = ReleaseStore(a.release)
+        have = set(store.assets())
+        store.pull(a.out, [n for n in ("student_deep.tar.gz", "deep_report.json", "student.joblib", "student_report.json") if n in have])
+    stories = NV.stories_from_digest(a.digest)
+    intel = json.loads(a.intel.read_text()) if a.intel and a.intel.exists() else {}
+    if not len(stories):
+        print("news-live: the digest has no headlines")
+        return 0
+    model = _deep_if_shipped(a.out)
+    who = "deep"
+    if model is None:
+        rep = json.loads((a.out / "student_report.json").read_text()) if (a.out / "student_report.json").exists() else {}
+        if not (a.out / "student.joblib").exists() or not rep.get("gate", {}).get("ship"):
+            print("news-live: no student has passed its gate: nothing to label with")
+            return 1
+        model, who = SM.Student.load(a.out / "student.joblib"), "linear"
+    labels = model.predict(stories)
+    out = NV.cards(labels, stories, intel, NV.kinds_of_universe())
+    out["student"] = who
+    (a.out / "live_news.json").write_text(json.dumps(out, ensure_ascii=False, default=str))
+    print(f"news-live: {len(stories)} headlines labelled by the {who} student; {len(out['cards'])} event cards")
     return 0
 
 

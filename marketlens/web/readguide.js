@@ -7,6 +7,9 @@
     // ---------------- news: running situations ----------------
     [/^Not built yet/, "The News page before its history exists: the collection of NSE filings and headlines since 2019 is still running.",
       "Nothing to do: the page fills on the next site build after the collection is saved.", ""],
+    [/^Live: what this news usually does/, "Each event headline of the day, labelled within minutes of the news digest, with what the same kind of news did on that instrument since 2019.",
+      "Big move: how often the instrument then moved more than 1.5 typical days (about 13% of days do by chance). Typical and bad-case move: the median and 80th-percentile size. Beat what options priced: under 40% means options usually over-priced this news, a case for selling the event; over 60% under-priced. IV after, skew, futures flows and follow-through are what usually came next. Direction appears only where a clean test passed; 'early sign' means a hint that has not survived the luck check.",
+      "A record of similar news, not a forecast for this story; the label is read by a model and can be wrong (an unsure label says so)."],
     [/^Live headlines/, "The desk's news digest as it stands: the latest market headlines with their source, tone and impact, each tagged with the running situation it belongs to.",
       "Newest first. A situation tag means the headline matches that situation's subjects; open the situation for its history and what markets did after past flare-ups.",
       "Tone is a word-list reading of the headline, not a verdict; the digest refreshes about every ten minutes, so the newest story can be a few minutes old."],

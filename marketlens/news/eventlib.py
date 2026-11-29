@@ -220,7 +220,8 @@ def today(ev: pd.DataFrame, lib: dict, days: int = 3, n: int = 12) -> list[dict]
     return out
 
 
-def build(stories: pd.DataFrame, labels: pd.DataFrame, panels: dict[str, pd.DataFrame], kinds: dict[str, str]) -> dict:
+def build(stories: pd.DataFrame, labels: pd.DataFrame, panels: dict[str, pd.DataFrame], kinds: dict[str, str], parts: dict | None = None) -> dict:
+    """The library; with `parts` (a dict), also hands back the events and their reactions (for intel.py)."""
     ev = events(stories, labels, set(panels))
     if ev.empty:
         return {"groups": [], "today": [], "events": 0, "labelled": int(len(labels))}
@@ -228,6 +229,8 @@ def build(stories: pd.DataFrame, labels: pd.DataFrame, panels: dict[str, pd.Data
     rx = RX.reactions(ev.drop_duplicates(["id", "symbol"]).groupby(["id", "ts", "ts_quality"]).agg(targets=("symbol", list)).reset_index(),
                       panels, kinds)
     lib = library(ev, rx, kinds)
+    if parts is not None:
+        parts.update(ev=ev, rx=rx)
     lib["today"] = today(ev, lib)
     lib["labelled"] = int(len(labels))
     lib["by"] = labels["by"].value_counts().to_dict() if "by" in labels else {}
