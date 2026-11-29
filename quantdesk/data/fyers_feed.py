@@ -169,7 +169,7 @@ class FyersData:
     """GET a Fyers data endpoint with the day's token: /data/quotes, /data/depth and /data/options-chain-v3 only (the Data Socket's one POST, /data/symbol-token,
     is in fyers_socket.py)."""
 
-    PATHS = ("/quotes", "/depth", "/options-chain-v3")
+    PATHS = ("/quotes", "/depth", "/options-chain-v3", "/history")      # /history: MCX daily candles for MarketLens (fyers_history.py)
 
     def __init__(self, app_id: str, token: str, opener=None, limiter: Limiter | None = None, plan: str | None = None):
         if not app_id or not token:

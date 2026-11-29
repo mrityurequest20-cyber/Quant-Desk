@@ -19,6 +19,7 @@ import { KotakPoller, istParts, runCycle, inSession, SPECIAL_SESSIONS } from "./
 import { Series, shardKeys, FLUSH_MS } from "./series.js";
 import { PaperBook, cleanOrder, cleanResult, cleanState, MAX_LAB, MAX_SHADOW } from "./paper.js";
 import { NewsBook } from "./news.js";
+import { McxHistBook } from "./mcxhist.js";
 import { AlertBook } from "./alertbook.js";
 import { Candles, candleKeys, cleanDepth } from "./candles.js";
 import { SOURCES, PUSH_SOURCES, parseRoutes, pick, rank, freshest } from "./routes.js";
@@ -182,6 +183,7 @@ export async function handleLive(request, env) {
 	if (isPaper) return handlePaper(request, env, url, stub);
 	if (isNews) return handleNews(request, env, url, stub);
 	if (url.pathname === "/live/alerts") return handleAlerts(request, env, stub);
+	if (url.pathname === "/live/mcxhist" || url.pathname === "/live/mcxhist/ingest") return handleMcxHist(request, env, url, stub);
 	if (url.pathname === "/live/ingest") {
 		if (request.method !== "POST") return reply(405, { error: "POST only" });
 		if (!(await same(bearer(request), String(env.LIVE_INGEST_TOKEN).trim()))) return reply(401, { error: "no" });
@@ -286,6 +288,25 @@ async function handleNews(request, env, url, stub) {
 	try { fwd = body !== undefined ? JSON.stringify(body) : undefined; } catch (e) { return reply(400, { error: "not a valid digest" }); }      // absurdly deep nesting parses but cannot be written back out
 	return stub.fetch("https://live" + url.pathname, { method: request.method, ...(fwd !== undefined ? { body: fwd } : {}) });
 }
+// /live/mcxhist: MCX daily history (mcxhist.js). The Fyers job (INGEST key) writes it; the app (READ key) reads it. Licensed data,
+// so it is served only to the owner's key, never cached at the edge.
+const MCXHIST_MAX_BODY = 100000;
+async function handleMcxHist(request, env, url, stub) {
+	const route = request.method + " " + url.pathname;
+	const need = route === "POST /live/mcxhist/ingest" ? "ingest" : route === "GET /live/mcxhist" ? "read" : null;
+	if (!need) return reply(request.method === "GET" || request.method === "POST" ? 404 : 405, { error: "no such history path" });
+	if (!(await same(bearer(request), String(need === "read" ? env.LIVE_READ_TOKEN : env.LIVE_INGEST_TOKEN).trim()))) return reply(401, { error: "no" });
+	let body;
+	if (request.method === "POST") {
+		const declared = Number(request.headers.get("content-length"));
+		if (Number.isFinite(declared) && declared > MCXHIST_MAX_BODY) return reply(413, { error: "too large" });
+		const raw = await readCapped(request, MCXHIST_MAX_BODY);
+		if (raw === null) return reply(413, { error: "too large" });
+		try { body = JSON.stringify(JSON.parse(raw)); } catch (e) { return reply(400, { error: "not JSON" }); }
+	}
+	const inner = "https://live" + url.pathname.replace("/live", "") + url.search;
+	return stub.fetch(inner, { method: request.method, ...(body !== undefined ? { body } : {}) });
+}
 // MarketLens alerts from the app, with the owner's READ key: GET the rules and the recent log, PUT the rules. The cron's own
 // "sent" path is internal (the Worker reaches the object directly) and has no public route.
 async function handleAlerts(request, env, stub) {
@@ -359,6 +380,7 @@ export class LiveBoard {
 		this.env = env || {};
 		this.quotes = new Map();                    // name -> {z?: quote, k?: quote}, each with `at`
 		this.news = new NewsBook(state);            // the news digest (news.js)
+		this.mcxhist = new McxHistBook(state);      // MCX daily history for MarketLens (mcxhist.js)
 		this.alerts = new AlertBook(state);         // MarketLens alerts: the owner's rules and what was sent today (alertbook.js)
 		this.book = new PaperBook(state);           // the paper-order queue and account (paper.js): same object, its own storage keys
 		this.series = new Series();                 // one close a minute per instrument, for the app's chart (series.js); stored in shards
@@ -697,6 +719,7 @@ export class LiveBoard {
 		await this.arm().catch(() => {});
 		if (path === "/news" || path === "/news/ingest") return this.news.handle(request, url, now);              // the news digest (news.js)
 		if (path.startsWith("/alerts/")) return this.alerts.handle(request, url, now);           // MarketLens alerts (alertbook.js)
+		if (path === "/mcxhist" || path === "/mcxhist/ingest") return this.mcxhist.handle(request, url, now);   // MCX daily history (mcxhist.js)
 		if (path.startsWith("/paper/")) return this.book.handle(request, url, now);              // the paper-order queue (paper.js)
 		if (request.method === "POST" && path === "/push") {                                    // Kite, from the recorder
 			const { quotes, dropped, src } = await request.json();

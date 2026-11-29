@@ -94,3 +94,26 @@ def test_alerts_are_pushed_once_a_day_in_market_hours_with_the_owners_rules(tmp_
     assert out["log_n"] == out["pushes1"]
     assert "big_move" not in json.dumps(out["third"]) or out["third"]["sent"] <= 1   # the next day: only the gamma flip again
     assert out["pub_nokey"] == 401 and out["pub_key"] == 200
+
+
+def test_a_data_source_behind_or_a_site_not_rebuilt_alerts_once_in_the_evening():
+    """The "data_stale" rule (marketlens/web/alertrules.js): in the evening window, a warehouse table two or more
+    sessions behind, or a site still on an older day after 22:00 IST, is one P2 alert per table per day."""
+    import json as _json
+    js = r"""
+      const L = require('./marketlens/web/livecore.js'); globalThis.LiveCore = L;
+      const R = require('./marketlens/web/alertrules.js');
+      const ov = { asof: '2026-11-26', health: { tables: [{ table: 'fo_bhav', last: '2026-11-24', behind: 2 }, { table: 'cm_bhav', last: '2026-11-26', behind: 0 }] } };
+      const at = (hhmm) => Date.parse('2026-11-27T' + hhmm + ':00+05:30');
+      const ev = (t, rules, o) => R.evaluate({}, o || ov, rules || [], at(t), { nse: false, mcx: false, eod: true });
+      const off = ev('22:30', [{ id: 'data_stale', on: false }]);
+      const strict = ev('21:00', [{ id: 'data_stale', on: true, behind: 3 }]);
+      console.log(JSON.stringify({ late: ev('22:30'), early: ev('21:00'), off, strict,
+        fresh: ev('22:30', [], { asof: '2026-11-27', health: { tables: [{ table: 'fo_bhav', last: '2026-11-27', behind: 0 }] } }) }));
+    """
+    out = _json.loads(subprocess.run(["node", "-e", js], cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, check=True).stdout)
+    late = {a["key"]: a for a in out["late"]}
+    assert set(late) == {"2026-11-27:data_stale:site:2026-11-26", "2026-11-27:data_stale:fo_bhav:2026-11-24"}
+    assert all(a["sev"] == "P2" for a in out["late"]) and "2 sessions behind" in late["2026-11-27:data_stale:fo_bhav:2026-11-24"]["title"]
+    assert [a["symbol"] for a in out["early"]] == ["fo_bhav"]                 # before 22:00 the site may still be building
+    assert out["off"] == [] and out["strict"] == [] and out["fresh"] == []

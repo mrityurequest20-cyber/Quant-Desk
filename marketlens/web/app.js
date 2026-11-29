@@ -185,8 +185,8 @@ function renderNav(ov, active) {
   const a = (href, label, tag = "") => `<a href="${href}" class="${active === href ? "on" : ""}">${label}${tag ? `<span class="tag">${tag}</span>` : ""}</a>`;
   $("#nav").innerHTML = `
     <div class="nav-h">Market</div>
-    ${a("#/pulse", "Market pulse")}${a("#/news", "News", (() => { const n = (ov.news_top || []).filter((x) => x.heat === "flaring").length; return n ? n + " flaring" : ""; })())}${a("#/screener", "Volatility screener")}${a("#/positioning", "Who holds what")}
-    ${a("#/breadth", "Whole F&O market")}${a("#/commodities", "Commodities (MCX)")}${a("#/flows", "FII / DII money")}${a("#/calendar", "Calendar")}${a("#/alerts", "Alerts")}${a("#/compare", "Compare")}${a("#/health", "Data health")}
+    ${a("#/pulse", "Market pulse")}${a("#/premarket", "Pre-market")}${a("#/news", "News", (() => { const n = (ov.news_top || []).filter((x) => x.heat === "flaring").length; return n ? n + " flaring" : ""; })())}${a("#/screener", "Volatility screener")}${a("#/positioning", "Who holds what")}
+    ${a("#/breadth", "Whole F&O market")}${a("#/commodities", "Commodities (MCX)")}${a("#/flows", "FII / DII money")}${a("#/calendar", "Calendar")}${a("#/alerts", "Alerts")}${a("#/compare", "Compare")}${a("#/track", "Track record")}${a("#/health", "Data health")}
     <div class="nav-h">Indices</div>
     ${idx.map((u) => a(`#/sym/${u.slug}`, u.symbol, vp(chgOf(u.symbol), 1) + "%")).join("")}
     <div class="nav-h">Stocks</div>
@@ -226,9 +226,11 @@ async function pagePulse(app, ov) {
   const n = m.NIFTY || {}, bn = m.BANKNIFTY || {};
   const fiiLS = ov.participants?.rows?.find((r) => r.who === "FII" && r.metric === "idx_fut_long_share");
   const fl = ov.flows?.FII;
+  const PMs = await premarketData();
   app.innerHTML = `
     <div class="page-h"><div><h1>Market pulse</h1><div class="sub">What the derivatives market is pricing, and how unusual it is. Live panels refresh every 5 seconds in the session; the analysis below is at the close of ${ov.asof}.</div></div></div>
     ${liveSlot({ kind: "pulse", ov })}
+    ${premarketPulseCard(PMs) ? `<div class="grid g2" style="margin-bottom:16px">${premarketPulseCard(PMs)}</div>` : ""}
     <div class="grid g4">
       ${kpi({ label: "India VIX (fear gauge)", value: num(ov.vix.now, 2), p: ov.vix.p1y, lo: "calm", hi: "fearful",
         foot: `≈ ${(ov.vix.now / Math.sqrt(252)).toFixed(2)}% expected NIFTY move a day` })}
@@ -557,7 +559,7 @@ async function pageAlerts(app, ov) {
       ${card({ title: "Rules", cls: "span2", simple: "Each rule reads the same live numbers as the app's panels. Nothing here predicts a move: an alert says a reading crossed the line you set.",
         analyst: "NSE rules run on trading days 09:20–15:30 IST, MCX 09:05–23:30, the ban list once the site is rebuilt in the evening. Settings live in the desk's relay (your live key); the Worker reads them at each firing.",
         body: `<div>${rules.map((r) => `<div style="padding:10px 0;border-bottom:1px solid var(--line-2)"><label><input type="checkbox" data-id="${r.id}" data-k="on" ${r.on ? "checked" : ""}> <b>${esc(r.label)}</b></label>
-          ${field(r, "hi", "above percentile", 1, 100, "")}${field(r, "lo", "below percentile", 1, 100, "")}${field(r, "mult", "times the priced day", 0.1)}${field(r, "pts", "vol points", 0.5, 100)}${field(r, "near", "of the limit", 1, 100, "%")}
+          ${field(r, "hi", "above percentile", 1, 100, "")}${field(r, "lo", "below percentile", 1, 100, "")}${field(r, "mult", "times the priced day", 0.1)}${field(r, "pts", "vol points", 0.5, 100)}${field(r, "near", "of the limit", 1, 100, "%")}${field(r, "behind", "sessions behind", 1, 1, "")}
           ${"scope" in r ? `<label class="small muted" style="margin-left:12px">for <select data-id="${r.id}" data-k="scope" style="padding:4px;border-radius:6px;background:var(--surface);color:var(--text);border:1px solid var(--line)"><option value="indices" ${r.scope === "indices" ? "selected" : ""}>indices</option><option value="all" ${r.scope === "all" ? "selected" : ""}>indices and stocks</option></select></label>` : ""}</div>`).join("")}
           <div style="margin-top:12px"><button class="btn" id="alSave" ${key ? "" : "disabled"}>Save</button> <span class="muted small" id="alMsg"></span></div></div>` })}
       ${card({ title: "On this device", simple: perm === "granted" ? "Browser notifications are on: while this app is open, an alert also shows here." : perm === "denied" ? "This browser has blocked notifications for this page; the phone push still works." : perm === "unsupported" ? "This browser has no notifications; the phone push still works." : "Turn on browser notifications to see alerts here while the app is open.",
@@ -595,6 +597,7 @@ async function pageCommodities(app, ov) {
   const label = { "CL=F": "WTI crude", "NG=F": "Henry Hub gas", "GC=F": "COMEX gold", "SI=F": "COMEX silver", "HG=F": "COMEX copper" };
   app.innerHTML = `<div class="page-h"><div><h1>Commodities (MCX)</h1><div class="sub">Live MCX futures and options from your feeds (9:00–23:30 IST, private), and the international benchmark each contract tracks${C.asof ? ` · benchmarks as of ${C.asof}` : ""}</div></div></div>
     ${liveSlot({ kind: "commodities", ov, C })}
+    <div class="grid g2" style="margin-top:16px">${card({ title: "MCX price history", hint: "daily, continuous future · private, from your Fyers feed", cls: "span2", body: `<div id="mcxHist"><div class="muted small">Loading…</div></div>` })}</div>
     ${names.length ? `<div class="grid g2" style="margin-top:16px">
       ${card({ title: "The benchmarks MCX tracks", hint: "realised vol and import parity", cls: "span2",
         simple: "MCX contracts follow international prices converted into rupees. Import parity is the benchmark in the MCX contract's own unit at today's dollar rate, before duties and local premiums; the live panel above sets the MCX future against it.",
@@ -616,6 +619,55 @@ async function pageCommodities(app, ov) {
       xAxis: axisX(x.date, t), yAxis: axisY(t, fmtPct(0)), series: [line("Realised vol", x.v, t.s1, { areaStyle: { color: t.s1, opacity: .08 } })] });
   });
   if (window.MLLive) MLLive.mcxCharts();
+  mcxHistLoad();
+}
+// MCX daily history (quantdesk/data/fyers_history.py -> the relay's /live/mcxhist): licensed, so read only with the owner's key
+function mcxHistStats(rows) {
+  const c = rows.map((r) => r[4]), n = c.length;
+  if (n < 2) return null;
+  const back = (k) => (n > k ? c[n - 1] / c[n - 1 - k] - 1 : null);
+  const lr = c.slice(1).map((v, i) => Math.log(v / c[i]));
+  const rv = (a) => { if (a.length < 10) return null; const m = a.reduce((x, y) => x + y, 0) / a.length; return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / (a.length - 1) * 252); };
+  const rv21 = rv(lr.slice(-21));
+  const hist = []; for (let i = 21; i <= lr.length; i++) hist.push(rv(lr.slice(i - 21, i)));
+  const yr = hist.slice(-252).filter((x) => x !== null);
+  const rank = rv21 !== null && yr.length > 20 ? yr.filter((x) => x < rv21).length / (yr.length - 1) : null;
+  const w = rows.slice(-252), hi = Math.max(...w.map((r) => r[2])), lo = Math.min(...w.map((r) => r[3]));
+  return { last: c[n - 1], date: rows[n - 1][0], first: rows[0][0], n, m1: back(21), m3: back(63), y1: back(252), rv21, rank, hi, lo };
+}
+async function mcxHistLoad(pick) {
+  const slot = $("#mcxHist");
+  if (!slot) return;
+  let k = "";
+  try { k = localStorage.getItem("qd.livekey") || ""; } catch (e) { k = ""; }
+  if (!k) { slot.innerHTML = `<p class="muted small">MCX history is licensed data from your Fyers feed, so it is shown only on your devices: add your live key (the “Live: add key” button at the top).</p>`; return; }
+  const get = async (q) => { const r = await fetch("/live/mcxhist" + q, { headers: { Authorization: "Bearer " + k }, cache: "no-store" }); if (!r.ok) throw new Error("the relay answered " + r.status); return r.json(); };
+  try {
+    if (!S.mcxhNames) S.mcxhNames = Object.keys((await get("")).names || {}).sort();
+    const names = S.mcxhNames;
+    if (!names.length) { slot.innerHTML = `<p class="muted small">Collecting: the Fyers job sends each commodity's daily history every MCX morning; the full history back to 2019 fills in over about a week.</p>`; return; }
+    const sel = pick || S.mcxh || (names.includes("CRUDEOIL") ? "CRUDEOIL" : names[0]);
+    S.mcxh = sel;
+    S.mcxhRows = S.mcxhRows || {};
+    if (!S.mcxhRows[sel]) S.mcxhRows[sel] = (await get("?name=" + encodeURIComponent(sel))).rows || [];
+    const rows = S.mcxhRows[sel], st = mcxHistStats(rows);
+    const tile = (k2, v, sub = "") => `<div class="tile"><div class="k">${k2}</div><div class="v num">${v}</div>${sub ? `<div class="muted small">${sub}</div>` : ""}</div>`;
+    const ch = (v) => (fin(v) ? `<span class="${v >= 0 ? "pos" : "neg"}">${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(1)}%</span>` : "—");
+    slot.innerHTML = `<div class="seg" id="mcxhSeg" style="margin-bottom:10px">${names.map((x) => `<button data-n="${x}" class="${x === sel ? "on" : ""}">${x}</button>`).join("")}</div>
+      ${st ? `<div class="tiles">${tile("Last close", num(st.last, st.last > 1000 ? 0 : 2), st.date)}${tile("1 month", ch(st.m1))}${tile("3 months", ch(st.m3))}${tile("1 year", ch(st.y1))}
+        ${tile("Realised vol, 21 days", fin(st.rv21) ? pct(st.rv21, 1) : "—", fin(st.rank) ? `${ord(st.rank)} percentile of its year` : "")}${tile("52-week high–low", `${num(st.lo, 0)}–${num(st.hi, 0)}`, `intraday extremes; last close ${pct(st.last / st.hi - 1, 1)} from the high`)}</div>
+        <div class="chart" id="mcxh" style="height:280px;margin-top:12px"></div>
+        <p class="muted small" style="margin-top:6px">${st.n} sessions since ${st.first}: Fyers' continuous future (the contracts joined at each expiry). Shown only on your devices; never published.</p>`
+        : `<p class="muted small">Too little history for ${esc(sel)} yet.</p>`}`;
+    $$("#mcxhSeg button").forEach((b) => b.onclick = () => mcxHistLoad(b.dataset.n));
+    if (st) {
+      const t = theme();
+      chart("#mcxh", { xAxis: axisX(rows.map((r) => r[0]), t), yAxis: axisY(t, (v) => num(v)), dataZoom: [{ type: "inside", startValue: Math.max(0, rows.length - 252) }],
+        series: [line(sel, rows.map((r) => r[4]), t.s1, { areaStyle: { color: t.s1, opacity: .06 } })] });
+    }
+  } catch (e) {
+    slot.innerHTML = `<p class="muted small">Could not read the history: ${esc(String(e.message || e))}.</p>`;
+  }
 }
 
 // ---- implied against realised correlation (engine/dispersion.py) ----
@@ -659,6 +711,46 @@ function sparkBars(el, weekly) {
     xAxis: { type: "category", data: weekly.map((w) => w[0]), show: false }, yAxis: { type: "value", show: false },
     series: [{ type: "bar", data: weekly.map((w) => w[1]), itemStyle: { color: t.s1 }, barCategoryGap: "20%" }] });
 }
+// live headlines (newslive.js): painted into the page's slots whenever the poller has something new
+function newsLivePaint(N) {
+  const slot = $("#newsLive");
+  if (!slot || !window.MLNews) return;
+  const st = MLNews.state, only = slot.dataset.only || "";
+  let hasKey = false;
+  try { hasKey = !!localStorage.getItem("qd.livekey"); } catch (e) { hasKey = false; }
+  if (!hasKey) st.mode = "nokey";
+  if (st.mode === "nokey" || (st.mode === "init" && !st.digest)) {
+    slot.innerHTML = `<p class="muted small">${st.mode === "init" ? "Checking…" : `Live headlines need your live key on this device (the “Live: add key” button at the top; the same key the desk app uses).${st.err ? " " + esc(st.err) : ""} The daily cards below don't need it.`}</p>`;
+    return;
+  }
+  if (!st.digest) { slot.innerHTML = `<p class="muted small">No digest from the relay yet${st.err ? `: ${esc(st.err)}` : ""}.</p>`; return; }
+  const s = MLNews.summarize(st.digest, N.situations, Date.now());
+  const name = Object.fromEntries(N.situations.map((c) => [c.id, c.name]));
+  const hm = (ms) => new Date(ms).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" });
+  const dm = (ms) => new Date(ms).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+  const rows = (only ? s.rows.filter((r) => r.sits.includes(only)) : s.rows).slice(0, only ? 15 : 20);
+  const tone = (r) => { const w = MLNews.toneWord(r.tone); return w === "neutral" ? "" : `<span class="chip ${w === "negative" ? "extreme" : ""}">${w}</span>`; };
+  const age = st.storedAt ? Math.round((Date.now() - st.storedAt) / 60000) : null;
+  const today = only ? ((s.bySit[only] || {}).today || 0) : 0;
+  slot.innerHTML = `<p class="simple">${only ? `${today} headline${today === 1 ? "" : "s"} on ${esc(name[only] || only)} today in the desk's digest.`
+      : `${s.rows.length} headlines in the desk's digest; ${s.rows.filter((r) => r.sits.length).length} touch a running situation.`} The digest was refreshed ${age === null ? "—" : age < 1 ? "just now" : age + " min ago"}; this page checks every 30 seconds.</p>
+    ${rows.length ? `<ul class="story">${rows.map((r) => `<li><span class="muted small">${r.today ? hm(r.ms) : dm(r.ms) + " " + hm(r.ms)} · ${esc(r.source)}</span> ${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title)}
+      ${tone(r)}${r.impact === "high" ? ` <span class="chip elevated">high impact</span>` : ""}${!only && r.sits.length ? ` ${r.sits.map((id) => `<a class="chip" href="#/news/${id}">${esc(name[id] || id)}</a>`).join(" ")}` : ""}</li>`).join("")}</ul>`
+      : `<p class="muted small">No headline in the digest matches ${only ? "this situation" : "a running situation"} right now.</p>`}
+    ${!only && (s.events || []).length ? `<p class="small" style="margin-top:8px"><b>The desk's event watch:</b> ${s.events.map((e) => `${esc(String(e.type).replace(/_/g, " "))}${e.level === "high" ? " (high)" : ""}`).join(", ")}.</p>` : ""}
+    <p class="muted small" style="margin-top:6px">Tone is a word-list reading of each headline, not a verdict on the market.</p>`;
+  $$(".nl-badge").forEach((el) => {
+    const b = s.bySit[el.dataset.sit];
+    el.innerHTML = b && b.today ? `<span class="chip elevated">live: ${b.today} new today</span> <span class="small">${esc(b.latest.title)}</span>` : "";
+  });
+}
+function newsLiveStart(N) {
+  if (!window.MLNews) return;
+  if (!newsLiveStart.bound) { window.addEventListener("ml-news", () => { if (S.news) newsLivePaint(S.news); }); newsLiveStart.bound = true; }
+  newsLivePaint(N);
+  MLNews.start();
+  MLNews.poll();                          // a fresh read on arriving at the page, whatever the timer's phase
+}
 async function pageNews(app, ov, id) {
   $("#crumbs").textContent = "News";
   const N = await newsData();
@@ -666,14 +758,16 @@ async function pageNews(app, ov, id) {
   if (id) return pageSituation(app, N, id);
   const sits = N.situations.filter((c) => c.stories > 0 || c.brief), none = N.situations.filter((c) => !(c.stories > 0 || c.brief));
   app.innerHTML = `<div class="page-h"><div><h1>News: running situations</h1><div class="sub">Each situation's history as dated flare-ups, what markets did after them, and how active it is now. Measured from ${num(N.stories)} stories, as of ${N.asof}. Analysis written by Claude is marked as such.</div></div></div>
-    <div class="grid g2">${sits.map((c) => card({ title: `<a href="#/news/${c.id}">${esc(c.name)}</a>`, hint: esc(c.sides.join(" · ")), chip: heatChip(c.activity.heat),
+    <div class="grid g2">${card({ title: "Live headlines", hint: "the desk's news digest, checked every 30 seconds", cls: "span2", body: `<div id="newsLive"><div class="muted small">Loading…</div></div>` })}
+    ${sits.map((c) => card({ title: `<a href="#/news/${c.id}">${esc(c.name)}</a>`, hint: esc(c.sides.join(" · ")), chip: heatChip(c.activity.heat),
       simple: c.plain,
-      body: `${c.activity.weekly.some((w) => w[1] > 0) ? `<div class="chart" id="sp_${c.id}" style="height:54px"></div>` : ""}
+      body: `<div class="nl-badge" data-sit="${c.id}"></div>${c.activity.weekly.some((w) => w[1] > 0) ? `<div class="chart" id="sp_${c.id}" style="height:54px"></div>` : ""}
         <div class="muted small" style="margin-top:6px">${c.n_episodes} flare-up${c.n_episodes === 1 ? "" : "s"} on record${c.first ? ` since ${c.first}` : ""} · weekly stories, past year</div>
         ${c.latest.length ? `<ul class="story" style="margin-top:8px">${c.latest.slice(0, 2).map((h) => `<li><span class="muted small">${h.date}</span> ${esc(h.title)}</li>`).join("")}</ul>` : ""}
         <div style="margin-top:8px"><a class="small" href="#/news/${c.id}">${c.brief ? "History, sides, scenarios and the measured record →" : "History and the measured record →"}</a></div>` })).join("")}</div>
     ${none.length ? `<p class="muted small" style="margin-top:16px">Followed, with no stories in the record yet: ${none.map((c) => esc(c.name)).join(", ")}.</p>` : ""}`;
   sits.forEach((c) => { const el = $(`#sp_${c.id}`); if (el) sparkBars(el, c.activity.weekly); });
+  newsLiveStart(N);
 }
 function pageSituation(app, N, id) {
   const c = N.situations.find((x) => x.id === id);
@@ -695,6 +789,7 @@ function pageSituation(app, N, id) {
     <div class="grid g2">
     ${card({ title: "Where it stands", cls: "span2", simple: c.plain,
       body: b ? writ(`<p>${esc(b.summary)}</p>${b.current_state ? `<p><b>Phase:</b> ${esc(b.current_state.phase)} · <b>What changed:</b> ${esc(b.current_state.what_changed)}</p>` : ""}`) : `<p class="muted small">No written brief for this situation yet: the measured record below is complete without it.</p>` })}
+    ${card({ title: "Live headlines on this situation", hint: "the desk's news digest, checked every 30 seconds", cls: "span2", body: `<div id="newsLive" data-only="${c.id}"><div class="muted small">Loading…</div></div>` })}
     ${card({ title: "How much it is in the news", hint: "stories a week, past year", body: `<div class="chart" id="nwk" style="height:200px"></div>`,
       simple: `${c.activity.last7} stories in the past week; a typical week has about ${c.activity.typical7.toFixed(0)}.` })}
     ${b && (b.ladder || []).length ? card({ title: "The escalation ladder", hint: "today's rung highlighted", body: writ(`<ol class="ladder">${b.ladder.map((r, i) => `<li class="${i === b.current_state?.ladder_rung ? "on" : ""}">${esc(r)}</li>`).join("")}</ol>`) })
@@ -717,10 +812,166 @@ function pageSituation(app, N, id) {
     ${card({ title: "What to watch", body: writ(`<ul class="story">${(b.watch || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>${(b.caveats || []).length ? `<p class="small"><b>Caveats:</b> ${b.caveats.map(esc).join(" ")}</p>` : ""}`) })}
     ${card({ title: "Latest headlines", cls: "span2", body: c.latest.length ? `<ul class="story">${c.latest.map((h) => `<li><span class="muted small">${h.date}</span> ${esc(h.title)}</li>`).join("")}</ul>` : `<p class="muted">Nothing in the past month.</p>` })}` : ""}
     </div>`;
-  const w = c.activity.weekly;
+  newsLiveStart(N);
+  const w = (c.activity && c.activity.weekly) || [];
+  if (!w.some((x) => x[1] > 0)) { const el = $("#nwk"); if (el) el.outerHTML = `<p class="muted">No stories matched this situation in the past year of the feed.</p>`; return; }
   chart("#nwk", { xAxis: axisX(w.map((x) => x[0]), t, { boundaryGap: true }), yAxis: axisY(t, (v) => v, { scale: false, minInterval: 1 }),
     series: [{ name: "Stories", type: "bar", data: w.map((x) => x[1]), itemStyle: { color: t.s1 } }] });
 }
+// ---------------------------------------------------------------- pre-market (engine/premarket.py, marketlens/premarket.py)
+async function premarketData() { try { return await getJSON("data/premarket.json"); } catch (e) { return null; } }
+const istToday = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+function pmFresh(P) { return P && String(P.asof || "").slice(0, 10) === istToday(); }
+async function pagePremarket(app, ov) {
+  $("#crumbs").textContent = "Pre-market";
+  const P = await premarketData();
+  const head = `<div class="page-h"><div><h1>Pre-market</h1><div class="sub">Where NIFTY should open, how big the day should be, and the regime: GIFT NIFTY and the overnight cues read through models measured on NIFTY since 2019, each with its out-of-sample record. Refreshed at about 08:15, 08:45 and 09:05 IST on trading days.</div></div></div>`;
+  if (!P) { app.innerHTML = head + card({ title: "The morning in plain words", body: `<p class="muted">No morning snapshot yet: the first one is written on the next trading morning at about 08:15 IST.</p>` }); return; }
+  const fresh = pmFresh(P), M = P.model || {}, gf = P.gift, cg = P.cue_gap, rg = P.range, r = P.regime || {};
+  const pc = (v, d = 2) => (fin(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(d)}%` : "—");
+  const tile = (k, v, sub = "") => `<div class="tile"><div class="k">${k}</div><div class="v num">${v}</div>${sub ? `<div class="muted small">${sub}</div>` : ""}</div>`;
+  const labels = P.cue_labels || {};
+  const india = { es: 1, nq: 1, n225: 1, hsi: 1, kospi: 1, usvix: -1, dxy: -1, brent: -1, inr: -1, ust: -1, gold: 0 };
+  const cueRows = Object.entries(P.cues || {}).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => {
+    const [lab, isPts] = labels[k] || [k, false];
+    const val = isPts ? `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)} pts` : pc(v);
+    const tone = (india[k] || 0) * Math.sign(v);
+    return `<tr><td>${esc(lab)}</td><td class="num"><span class="${tone > 0 ? "pos" : tone < 0 ? "neg" : ""}">${val}</span></td><td class="muted small" style="text-align:left">${india[k] > 0 ? "rises with India" : india[k] < 0 ? "a rise usually weighs on India" : "no usual link"}</td></tr>`;
+  }).join("");
+  const dir = (M.direction || []);
+  const dirRows = dir.map((x) => `<tr><td>${esc(x.label)}</td><td class="num">${x.corr_in >= 0 ? "+" : ""}${x.corr_in.toFixed(3)}</td><td class="num">${x.corr_out >= 0 ? "+" : ""}${x.corr_out.toFixed(3)}</td>
+    <td class="num">${pct(x.hit_out, 1)} <span class="muted small">n ${x.n_out}</span></td><td>${x.works ? `<span class="chip elevated">beat a coin flip</span>` : `<span class="muted small">coin flip (±${pct(x.coin_band, 0)})</span>`}</td></tr>`).join("");
+  const gm = M.gap_model, rm = M.range, gfill = M.gap_fill || {};
+  app.innerHTML = head + `<div class="grid g2">
+    ${card({ title: "The morning in plain words", cls: "span2", chip: fresh ? `<span class="chip">${esc(P.asof)}</span>` : `<span class="chip elevated">last snapshot: ${esc(P.asof)}</span>`,
+      body: `<ul class="story">${(P.lines || []).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>${fresh ? "" : `<p class="muted small" style="margin-top:8px">This is the last morning's snapshot; the next is written at about 08:15 IST on the next trading day.</p>`}` })}
+    ${card({ title: "Where NIFTY should open", body: `<div class="tiles">${tile("Yesterday's close", num(P.prev_close), P.prev_date || "")}
+        ${gf ? tile("GIFT NIFTY", num(gf.last), `at ${esc(gf.ts || "")}`) + tile("Implied open", num(gf.implied_open), pc(gf.implied_gap) + " after carry") : tile("GIFT NIFTY", "—", "not read this morning")}
+        ${cg ? tile("From overnight cues", pc(cg.gap), cg.open ? `about ${num(cg.open)}` : "") : ""}</div>
+        ${gm ? `<p class="muted small" style="margin-top:8px">The cue model (US futures, CBOE VIX, the dollar) called the gap's direction right ${pct(gm.sign_out, 0)} of the time out of sample (${pct(gm.sign_out_big, 0)} on its bigger calls; ${gm.n_out} sessions from ${esc(M.split)}). GIFT NIFTY is the market's own price for the open, so it leads when the two disagree.</p>` : ""}` })}
+    ${card({ title: "How big the day should be", body: rg ? `<div class="tiles">${tile("Typical day", `±${num(rg.typical_pts / 2)}`, `a high-low range near ${num(rg.typical_pts)} points`)}${tile("Quietest days", `under ${num(rg.small_pts)}`, "points high to low, 1 day in 10")}${tile("Biggest days", `over ${num(rg.big_pts)}`, "points high to low, 1 day in 10")}</div>
+        <p class="muted small" style="margin-top:8px">From the move the front options price for one day (${pct(rg.exp_move, 2)}), scaled by how NIFTY's real ranges have compared with it over two years: median ${rm ? rm.q50.toFixed(2) : "—"}×, and ${pct(rg.over_1_5, 0)} of days ran past 1.5×.</p>` : `<p class="muted">No priced move to read.</p>` })}
+    ${card({ title: "Overnight cues", hint: "the last session before India's open, against the one before; Asia: today so far", body: cueRows ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Market</th><th>Change</th><th>How it usually leans on India</th></tr></thead><tbody>${cueRows}</tbody></table></div>` : `<p class="muted">No cues were read this morning.</p>` })}
+    ${card({ title: "Regime and today's events", body: `<p><span class="chip ${r.kind === "stressed" ? "extreme" : r.kind === "calm" ? "" : "elevated"}">${esc(r.kind || "—")}</span> ${esc(r.why || "")}</p>
+        ${(P.events || []).length ? `<ul class="story">${P.events.map((e) => `<li>${e.time ? `<span class="muted small">${esc(e.time)} IST</span> ` : ""}${esc(e.text)}${e.impact === "High" ? ` <span class="chip elevated">high impact</span>` : ""}</li>`).join("")}</ul>` : `<p class="muted small">Nothing scheduled today in the calendar.</p>`}
+        ${P.fill ? `<p class="small" style="margin-top:8px">A ${P.fill.dir === "up" ? "gap up" : "gap down"} this size has traded back to the previous close the same day ${pct(P.fill.filled, 0)} of the time since 2019 (${P.fill.n} days)${fin(P.fill.filled_out) ? `, ${pct(P.fill.filled_out, 0)} since ${esc(M.split)} (${P.fill.n_out} days)` : ""}.</p>` : ""}` })}
+    ${card({ title: "Positioning at the last close", hint: "context, not a signal", cls: "span2", body: `<div class="tbl-wrap"><table class="tbl"><tbody>${(P.context || []).map((c) => `<tr><td>${esc(c.label)}</td><td class="num">${esc(c.value)}</td><td class="muted small" style="text-align:left">${esc(c.note || "")}</td></tr>`).join("")}</tbody></table></div>
+        <p class="muted small" style="margin-top:8px">These describe how the market is positioned. None of them has predicted the day's direction out of sample (the record below), so read them as the backdrop, not as a call.</p>` })}
+    ${card({ title: "What has predicted the day", hint: `fitted before ${esc(M.split || "")}, judged only after`, cls: "span2",
+      simple: dir.length ? `${dir.filter((x) => x.works).length} of ${dir.length} pre-market readings have predicted NIFTY's direction after the open better than a coin flip out of sample. The open itself is priced (GIFT, the cue model); the rest of the day is not.` : "",
+      body: `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Known before the open</th><th>Corr, before</th><th>Corr, after</th><th>Hit rate after, at its extremes</th><th>Verdict</th></tr></thead><tbody>${dirRows}</tbody></table></div>
+        <p class="muted small" style="margin-top:8px">Target: NIFTY's move from the open to the close. "Hit rate" bets the factor's own earlier sign when it sits in its top or bottom third; a coin flip scores 50% give or take the band shown. ${gfill.up ? `Big gaps (0.75% or more): up gaps filled the same day ${pct(gfill.up.filled, 0)} of the time since 2019${fin(gfill.up.filled_out) ? ` (${pct(gfill.up.filled_out, 0)} since ${esc(M.split)})` : ""}; down gaps ${gfill.down ? pct(gfill.down.filled, 0) : "—"}${gfill.down && fin(gfill.down.filled_out) ? ` (${pct(gfill.down.filled_out, 0)})` : ""}.` : ""}</p>` })}
+  </div>`;
+}
+// Market pulse: the morning's picture at the top until the close
+function premarketPulseCard(P) {
+  if (!pmFresh(P)) return "";
+  const hm = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(11, 16);
+  if (hm > "15:30") return "";
+  return card({ title: "Before the open", hint: `snapshot ${esc(P.asof)}`, cls: "span2", body: `<ul class="story">${(P.lines || []).slice(0, 3).map((l) => `<li>${esc(l)}</li>`).join("")}</ul><div style="margin-top:8px"><a class="small" href="#/premarket">The full pre-market picture →</a></div>` });
+}
+// ---------------------------------------------------------------- strategy lab (payoff.js): read-only analysis of a structure
+function symStrategy(el, d, u) {
+  const sm = (d.smiles || []).filter((x) => x.strike && x.strike.length > 3);
+  const lot = d.rules && d.rules.lot;
+  if (!sm.length || !window.Payoff) { el.innerHTML = card({ title: "Strategy lab", body: `<p class="muted">No option smile to price from for ${esc(u.symbol)}.</p>` }); return; }
+  S.strat = S.strat && S.strat.sym === u.symbol ? S.strat : { sym: u.symbol, exp: 0, preset: "short_straddle", legs: null, days: 0 };
+  const st = S.strat;
+  const x = sm[Math.min(st.exp, sm.length - 1)];
+  const smile = x.strike.map((k, i) => [k, x.iv[i]]);
+  const T = Math.max(x.days, 0.25) / 365;
+  const ivAtm = Payoff.smileIv(smile, x.F);
+  const ctx = { F: x.F, T, lot: lot || 1, ivAtm, smile, days: st.days };
+  if (!st.legs) st.legs = Payoff.preset(st.preset, ctx, x.strike);
+  const a = Payoff.analyse(st.legs, ctx);
+  const rs = (v) => (v === Infinity ? "unlimited" : v === -Infinity ? "unlimited" : `₹${num(Math.abs(v))}`);
+  const strikeOpts = (K) => x.strike.map((k) => `<option value="${k}" ${k === K ? "selected" : ""}>${num(k)}</option>`).join("");
+  const legRows = st.legs.map((l, i) => `<tr><td><select data-i="${i}" data-f="side"><option value="1" ${l.lots > 0 ? "selected" : ""}>Buy</option><option value="-1" ${l.lots < 0 ? "selected" : ""}>Sell</option></select></td>
+      <td><select data-i="${i}" data-f="right">${["CE", "PE", "FUT"].map((r) => `<option ${l.right === r ? "selected" : ""}>${r}</option>`).join("")}</select></td>
+      <td>${l.right === "FUT" ? "—" : `<select data-i="${i}" data-f="K">${strikeOpts(l.K)}</select>`}</td>
+      <td><input type="number" min="1" max="50" step="1" value="${Math.abs(l.lots)}" data-i="${i}" data-f="lots" style="width:56px"></td>
+      <td class="num">${a ? (a.legs[i] ? (a.legs[i].right === "FUT" ? num(a.legs[i].entry, 1) : `${num(a.legs[i].entry, 2)} <span class="muted small">@ ${pct(a.legs[i].iv, 1)}</span>`) : "—") : "—"}</td>
+      <td><button class="icon-btn" data-del="${i}" title="Remove this leg">×</button></td></tr>`).join("");
+  const tile = (k, v, sub = "") => `<div class="tile"><div class="k">${k}</div><div class="v num">${v}</div>${sub ? `<div class="muted small">${sub}</div>` : ""}</div>`;
+  const pts = (v) => (fin(v) ? `${v >= 0 ? "+" : "−"}₹${num(Math.abs(v))}` : "—");
+  el.innerHTML = `<div class="grid g2">
+    ${card({ title: "Strategy lab", cls: "span2", hint: `${esc(x.expiry)} · ${x.days} days · forward ${num(x.F, 1)} · lot ${lot || "—"}`,
+      simple: "Build an option structure and see its payoff, its Greeks and what happens if the price or volatility moves. Priced from the close's IV smile with Black-76, the same pricing as the rest of the app: an analysis, not a quote or a recommendation.",
+      body: `<div class="strat-ctl"><label class="small muted">Expiry <select id="stExp">${sm.map((e, i) => `<option value="${i}" ${i === st.exp ? "selected" : ""}>${e.expiry} (${e.days}d, ${e.series})</option>`).join("")}</select></label>
+        <label class="small muted">Start from <select id="stPreset">${Payoff.PRESETS.map(([k, l]) => `<option value="${k}" ${k === st.preset ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <button class="icon-btn" id="stAdd">+ Add a leg</button></div>
+        <div class="tbl-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>Side</th><th>Type</th><th>Strike</th><th>Lots</th><th>Price</th><th></th></tr></thead><tbody>${legRows}</tbody></table></div>` })}
+    ${a ? card({ title: "What this structure does", cls: "span2", body: `<div class="tiles">${tile(a.net >= 0 ? "Net debit (you pay)" : "Net credit (you receive)", `₹${num(Math.abs(a.net))}`)}
+        ${tile("Most it can make", rs(a.maxProfit), "at expiry")}${tile("Most it can lose", rs(a.maxLoss), "at expiry")}
+        ${tile("Break-even", a.be.length ? a.be.map((b) => num(b)).join(" / ") : "none in range", a.be.length ? a.be.map((b) => `${pct(b / a.F - 1, 1)}`).join(" / ") + " from the forward" : "")}
+        ${tile("Chance of profit", pct(a.pop, 0), "at expiry, by the options' own pricing")}</div>
+        <div class="tiles" style="margin-top:10px">${tile("Delta", `${a.delta >= 0 ? "+" : "−"}₹${num(Math.abs(a.delta), 1)}`, "per point the price moves")}${tile("Gamma", `${a.gamma >= 0 ? "+" : "−"}${num(Math.abs(a.gamma), 3)}`, "change of delta per point")}
+        ${tile("Theta", pts(a.theta), "per day, from time alone")}${tile("Vega", pts(a.vega), "per 1 vol point")}</div>` }) : ""}
+    ${a ? card({ title: "Payoff", cls: "span2", hint: "P&L in rupees against the price at expiry, today and after the days you choose",
+      body: `<label class="small muted">Days from now for the middle line <input type="range" id="stDays" min="0" max="${Math.max(0, Math.round(x.days))}" value="${Math.min(st.days, Math.round(x.days))}"> <span id="stDaysV">${Math.min(st.days, Math.round(x.days))}</span></label>
+        <div class="chart" id="payoff" style="height:320px;margin-top:8px"></div>` }) : ""}
+    ${a ? card({ title: "What if", cls: "span2", hint: "P&L in rupees if the price moves by the options' own one-standard-deviation steps; vol ±3 points in small type",
+      body: `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Price move</th>${a.horizons.map((h) => `<th>${h === 0 ? "now" : h >= Math.round(x.days) ? "at expiry" : `in ${h} days`}</th>`).join("")}</tr></thead><tbody>
+        ${a.table.map((r) => `<tr><td>${r.k === 0 ? "unchanged" : `${r.k > 0 ? "+" : "−"}${Math.abs(r.k)} sd`} <span class="muted small">${num(r.S)}</span></td>${r.cells.map((c) => `<td class="num"><span class="${c.pnl >= 0 ? "pos" : "neg"}">${pts(c.pnl)}</span><div class="muted small">${c.days < Math.round(x.days) ? `vol +3: ${pts(c.up)} · −3: ${pts(c.down)}` : ""}</div></td>`).join("")}</tr>`).join("")}</tbody></table></div>
+        <p class="muted small" style="margin-top:8px">One standard deviation to expiry is about ${pct(a.sd, 1)} (${num(a.F * a.sd)} points), from the at-the-money IV of ${pct(ivAtm, 1)}. Prices are model prices from the close's smile, before costs and slippage.</p>` }) : ""}
+  </div>`;
+  const redo = () => symStrategy(el, d, u);
+  $("#stExp").onchange = (e) => { st.exp = +e.target.value; st.legs = null; redo(); };
+  $("#stPreset").onchange = (e) => { st.preset = e.target.value; st.legs = null; redo(); };
+  $("#stAdd").onclick = () => { st.legs.push({ right: "CE", K: x.strike.reduce((b, k) => (Math.abs(k - x.F) < Math.abs(b - x.F) ? k : b), x.strike[0]), lots: 1 }); redo(); };
+  $$("[data-del]", el).forEach((b) => b.onclick = () => { st.legs.splice(+b.dataset.del, 1); redo(); });
+  $$("[data-f]", el).forEach((c) => c.onchange = () => {
+    const l = st.legs[+c.dataset.i], f = c.dataset.f;
+    if (f === "side") l.lots = Math.abs(l.lots) * +c.value;
+    if (f === "lots") l.lots = Math.sign(l.lots || 1) * Math.max(1, Math.min(50, Math.round(+c.value || 1)));
+    if (f === "right") { l.right = c.value; delete l.iv; }
+    if (f === "K") { l.K = +c.value; delete l.iv; }
+    redo();
+  });
+  const dr = $("#stDays");
+  if (dr) { dr.oninput = () => { $("#stDaysV").textContent = dr.value; }; dr.onchange = () => { st.days = +dr.value; redo(); }; }
+  if (a) {
+    const t = theme(), xs = a.grid.map((g) => Math.round(g));
+    chart("#payoff", { tooltip: { trigger: "axis", valueFormatter: (v) => (fin(v) ? `₹${num(v)}` : "—"), backgroundColor: t.surface, borderColor: t.line, textStyle: { color: t.text } },
+      xAxis: { type: "category", data: xs, name: "price at the time", nameLocation: "middle", nameGap: 26, axisLabel: { color: t.text3, formatter: (v) => num(+v) }, axisLine: { lineStyle: { color: t.line } } },
+      yAxis: axisY(t, (v) => (Math.abs(v) >= 1000 ? `${num(v / 1000)}k` : num(v))),
+      series: [line("At expiry", a.atExp, t.s1, { markLine: { silent: true, symbol: "none", label: { show: false }, lineStyle: { color: t.text3, type: "dashed" }, data: [{ yAxis: 0 }, { xAxis: xs.reduce((bi, v, i) => (Math.abs(v - a.F) < Math.abs(xs[bi] - a.F) ? i : bi), 0) }] } }),
+        line("Today", a.now, t.s2, { lineStyle: { width: 1.5, type: "dashed", color: t.s2 } }),
+        ...(a.mid && st.days > 0 ? [line(`In ${st.days} days`, a.mid, t.s3, { lineStyle: { width: 1.5, color: t.s3 } })] : [])] });
+  }
+}
+// ---------------------------------------------------------------- track record: do the readings hold up out of sample?
+async function pageTrack(app, ov) {
+  $("#crumbs").textContent = "Track record";
+  let T = null; try { T = await getJSON("data/trackrecord.json"); } catch (e) { T = null; }
+  const head = `<div class="page-h"><div><h1>Track record</h1><div class="sub">Each thing this app says, turned into a claim that could fail and checked only on sessions it was not built on (from ${esc((T && T.all && T.all.since) || "2024-07-01")}), with every percentile taken from the trailing year. Readings that do not work say so here.</div></div></div>`;
+  if (!T || !T.all || !(T.all.claims || []).length) { app.innerHTML = head + card({ title: "Track record", body: `<p class="muted">The track record is written with the next site build.</p>` }); return; }
+  const V = { "holds": ["pos", "Holds"], "no edge over the base rate": ["muted", "No edge"], "the opposite happened": ["neg", "Opposite happened"],
+    "too few cases": ["muted", "Too few cases"], "does not hold": ["neg", "Does not hold"], "wider than priced": ["neg", "Wider than priced"], "narrower than priced": ["neg", "Narrower than priced"] };
+  const by = Object.fromEntries((T.nifty.claims || []).map((c) => [c.id, c]));
+  const vc = (c) => { const [cls, lab] = V[c.verdict] || ["muted", c.verdict]; return `<span class="${cls}"><b>${lab}</b></span>`; };
+  const rows = T.all.claims.map((c) => { const n = by[c.id];
+    return `<tr><td style="white-space:normal;min-width:200px"><b>${esc(c.reading)}</b><div class="muted small">${esc(c.test)}</div></td>
+      <td class="num">${pct(c.share, 0)}<div class="muted small">vs ${pct(c.base, 0)} ${esc(c.base_label || "")}</div></td>
+      <td class="num">${num(c.n)}</td><td>${vc(c)}</td>
+      <td class="num">${n ? `${pct(n.share, 0)}<div class="small">${vc(n)}</div>` : "—"}</td></tr>`; }).join("");
+  const pm = T.premarket || {};
+  const pmBody = fin(pm.gap_sign) ? `<ul class="story">
+      <li>The opening-gap model (US futures, US VIX, the dollar) called the side of NIFTY's open right on <b>${pct(pm.gap_sign, 0)}</b> of ${num(pm.gap_n)} unseen mornings, and ${pct(pm.gap_sign_big, 0)} when it called a bigger gap: <span class="pos"><b>holds</b></span>.</li>
+      <li>The day's range came in at a median ${num(pm.range_q50, 2)}× the move options priced, over ${num(pm.range_n)} unseen days: the priced move is a fair yardstick.</li>
+      <li>Direction after the open: ${pm.direction_works} of ${pm.direction_tested} factors tested beat a coin flip out of sample. That is why the Pre-market page gives no direction call.</li></ul>` : `<p class="muted">The pre-market record appears after the next build.</p>`;
+  app.innerHTML = head + `<div class="grid g2">
+    ${card({ title: "The readings, tested", cls: "span2", hint: `${T.all.instruments} instruments pooled · ${esc(T.all.first)} to ${esc(T.all.last)} · NIFTY alone on the right`,
+      simple: "Each row is something the app says on its pages. The share is how often it came true on days the app was not built on; the base rate is how often the same thing happened on any day. A reading only earns 'holds' when it beats its base rate by more than chance would.",
+      analyst: "Two-sided 95% test of the share against the base rate. Overlapping windows are counted as one case per window length (n / horizon), and instruments that move together make even that generous, so 'holds' is a conservative bar. NIFTY alone has a small sample: read its column as a check, not a verdict.",
+      body: `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>What the app says</th><th>How often</th><th>Cases</th><th>Verdict</th><th>NIFTY</th></tr></thead><tbody>${rows}</tbody></table></div>` })}
+    ${card({ title: "The pre-market model's record", cls: "span2", body: pmBody })}
+    ${card({ title: "What this changed", cls: "span2", body: `<ul class="story">
+      <li>The app used to say quiet spells "tend to end with bigger moves". After a quiet week the next two weeks do move more than that week, but mostly stay <i>below</i> the instrument's normal: calm tends to last. The wording on the How-it-moves cards now says so.</li>
+      <li>"Options are expensive / cheap" against last month's movement adds nothing to the base rate about the next month: it describes today's price, not a trade. Options did price more movement than followed on most days (the premium sellers are paid), which is the reading that holds.</li></ul>` })}
+  </div>`;
+}
+
 // ---------------------------------------------------------------- calendar & method
 async function pageCalendar(app, ov) {
   $("#crumbs").textContent = "Calendar";
@@ -759,7 +1010,7 @@ async function pageMethod(app) {
 }
 
 // ---------------------------------------------------------------- symbol pages
-const TABS = [["overview", "Overview"], ["vol", "Volatility"], ["move", "Expected move"], ["movement", "How it moves"], ["oi", "Options positions"], ["futures", "Futures"], ["events", "Events & history"]];
+const TABS = [["overview", "Overview"], ["vol", "Volatility"], ["move", "Expected move"], ["movement", "How it moves"], ["oi", "Options positions"], ["futures", "Futures"], ["events", "Events & history"], ["strategy", "Strategy lab"]];
 
 async function pageSymbol(app, ov, sl, tab = "overview") {
   const u = ov.universe.find((x) => x.slug === sl);
@@ -770,9 +1021,9 @@ async function pageSymbol(app, ov, sl, tab = "overview") {
   const h = d.headline, m = h.metrics;
   const pos52 = fin(m.pos52) ? m.pos52 * 100 : 50;
   const head = `<div class="page-h"><div><h1>${esc(u.symbol)} <span class="muted" style="font-weight:500;font-size:16px">${esc(u.name)}</span></h1>
-      <div class="sub">${esc(u.sector || "")} · ${d.meta.exchange} · history since ${d.meta.since} · as of ${d.meta.asof}</div></div>${["overview", "events"].includes(tab) ? "" : horizonSeg()}</div>
+      <div class="sub">${esc(u.sector || "")} · ${d.meta.exchange} · history since ${d.meta.since} · as of ${d.meta.asof}</div></div>${["overview", "events", "strategy"].includes(tab) ? "" : horizonSeg()}</div>
     <div class="tabs">${TABS.map(([k, l]) => `<a href="#/sym/${sl}/${k}" class="${k === tab ? "on" : ""}">${l}</a>`).join("")}</div>`;
-  const body = { overview: symOverview, vol: symVol, move: symMove, movement: symMovement, oi: symOI, futures: symFutures, events: symEvents }[tab] || symOverview;
+  const body = { overview: symOverview, vol: symVol, move: symMove, movement: symMovement, oi: symOI, futures: symFutures, events: symEvents, strategy: symStrategy }[tab] || symOverview;
   const st = d.meta.stale || {};
   const stNames = { iv30: "implied vol", rr25: "skew", implied_move: "priced move", term: "term structure", pcr_oi: "put/call ratio", carry: "carry", rv21: "realised vol", vrp: "premium" };
   const stList = Object.entries(st).filter(([k]) => stNames[k]);
@@ -1322,6 +1573,8 @@ async function route(opts = {}) {
     else if (parts[0] === "compare") await pageCompare(app, ov, parts[1], parts[2]);
     else if (parts[0] === "calendar") await pageCalendar(app, ov);
     else if (parts[0] === "news") await pageNews(app, ov, parts[1]);
+    else if (parts[0] === "premarket") await pagePremarket(app, ov);
+    else if (parts[0] === "track") await pageTrack(app, ov);
     else if (parts[0] === "method") await pageMethod(app, ov);
     else await pagePulse(app, ov);
     modeNote(app);
@@ -1341,7 +1594,7 @@ function modeNote(app) {
   const el = document.createElement("div");
   el.className = "mode-note";
   el.innerHTML = S.mode === "simple"
-    ? `Simple view: the essentials in plain words.${hidden ? ` <b>${hidden}</b> deeper chart${hidden === 1 ? "" : "s"}` : ""}${hidden && notes ? " and" : ""}${notes ? ` the method behind ${notes} reading${notes === 1 ? "" : "s"}` : ""} are in <a href="#" data-to-mode="analyst">Analyst</a>.`
+    ? `Simple view: the essentials in plain words. ${[hidden ? `<b>${hidden}</b> deeper chart${hidden === 1 ? "" : "s"}` : "", notes ? `the method behind ${notes} reading${notes === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ").replace(/^./, (c) => c.toUpperCase())} ${hidden + notes === 1 || (!hidden && notes) || (hidden === 1 && !notes) ? "is" : "are"} in <a href="#" data-to-mode="analyst">Analyst</a>.`
     : `Analyst view: every chart, the extra columns, and how each number is computed. <a href="#" data-to-mode="simple">Simple</a> keeps the essentials.`;
   h.after(el);
   $$("[data-to-mode]", el).forEach((a) => a.onclick = (e) => { e.preventDefault(); S.mode = a.dataset.toMode; lsSet("ml.mode", S.mode); applyMode(); route(); });

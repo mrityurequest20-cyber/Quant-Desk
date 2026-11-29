@@ -19,13 +19,39 @@ def stories(spikes):
     return pd.DataFrame(rows)
 
 
-def test_assign_by_search_tag_or_subject_words():
+def test_assign_by_the_headline_not_by_which_search_returned_it():
     df = pd.DataFrame({"id": ["a", "b", "c"], "ts": pd.Timestamp("2023-01-02", tz="UTC"), "publisher": "X",
                        "title": ["Oil jumps as Iran threatens Hormuz", "Nifty closes flat", "Ukraine talks stall"],
                        "symbol": ["MACRO:CRUDE", "SIT:FED_CYCLE", "NIFTY"]})
     t = S.assign(df)
     pairs = set(zip(t["id"], t["situation"]))
-    assert ("a", "SIT:IRAN_US_ISRAEL") in pairs and ("b", "SIT:FED_CYCLE") in pairs and ("c", "SIT:RUSSIA_UKRAINE") in pairs
+    assert ("a", "SIT:IRAN_US_ISRAEL") in pairs and ("c", "SIT:RUSSIA_UKRAINE") in pairs
+    assert not any(i == "b" for i, _ in pairs)          # the Fed search returned it, but the headline is not about the Fed
+
+
+@pytest.mark.parametrize("title,sid,want", [
+    # false matches found on the real 2019-24 corpus, each now rejected
+    ("Coroner releases name of man killed when 2 pickups collided", "SIT:CRUDE_SPIKE", False),
+    ("Bank Nifty & Nifty Expiry Jackpot Levels || Best Stock Selection For Intraday", "SIT:INDIA_ELECTIONS", False),
+    ("Quebec court says Canadian Pacific Railway not liable in Lac-Megantic train crash", "SIT:INDIA_CHINA_BORDER", False),
+    ("India vs Pakistan | T20 World Cup highlights", "SIT:INDIA_PAKISTAN", False),
+    ("Gold rates remain unchanged in Pakistan on Jan 15", "SIT:INDIA_PAKISTAN", False),
+    ("India's Jio, Bharti Airtel, Vodafone Idea hike call tariffs for first time in three years", "SIT:US_TARIFFS_INDIA", False),
+    ("Saudi Arabia makes history with first-ever swimsuit fashion show at Red Sea Fashion Week", "SIT:RED_SEA_SHIPPING", False),
+    ("RBI cancels registration certificates of 4 NBFCs", "SIT:RBI_CYCLE", False),
+    # and the real thing still matches
+    ("Oil prices surge on fears of Mideast conflict adding to supply tightness", "SIT:CRUDE_SPIKE", True),
+    ("Violent India-China clash at LAC: What really happened that night", "SIT:INDIA_CHINA_BORDER", True),
+    ("The Nuclear Game Theory of the India-Pakistan Crisis", "SIT:INDIA_PAKISTAN", True),
+    ("Fed Holds Rate Steady and Inches Closer to Cutting in Future", "SIT:FED_CYCLE", True),
+    ("RBI keeps repo rate unchanged, shifts to neutral policy stance", "SIT:RBI_CYCLE", True),
+    ("India election results: Mixed results for Modi's BJP in Haryana", "SIT:INDIA_ELECTIONS", True),
+    ("Trump announces 25% tariff on Indian goods", "SIT:US_TARIFFS_INDIA", True),
+    ("Israel strikes Hamas targets in Gaza after rocket barrage", "SIT:IRAN_US_ISRAEL", True),
+])
+def test_headline_rules_on_real_examples(title, sid, want):
+    df = pd.DataFrame({"id": ["x"], "ts": pd.Timestamp("2023-01-02", tz="UTC"), "publisher": "X", "title": [title], "symbol": ["NIFTY"]})
+    assert (sid in set(S.assign(df)["situation"])) is want
 
 
 def test_episodes_find_flare_ups_and_merge_the_days_after():

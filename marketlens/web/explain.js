@@ -135,8 +135,12 @@
 
   E.term = (o) => {
     const t = (o.series || []).find((s) => s.name === "Today" || s.name === "Now");
-    if (!t || !t.data || t.data.length < 2) return R();
+    if (!t || !t.data || !t.data.length) return R(["No expiry had usable option prices at the last close, so there is no curve to read today."],
+      ["Options here are thinly traded: an IV from a handful of trades would mislead, so none is drawn."], []);
     const p = t.data.map((d) => ({ d: xv(d), v: yv(d), n: nameOf(d) })).filter((x) => fin(x.d) && fin(x.v)).sort((x, y) => x.d - y.d);
+    if (p.length === 1) return R([`Only one expiry is listed here (${p[0].d} days), priced at ${pct(p[0].v)}: there is no curve to read yet.`],
+      ["Thinly traded contracts often list a single month with usable prices. The curve appears once a second month trades."],
+      ["Watch the Volatility page's IV history instead: it tracks this one expiry over time."]);
     if (p.length < 2) return R();
     const near = p[0], far = p[p.length - 1], slope = far.v - near.v;
     const other = (o.series || []).find((s) => s.name === "A week ago" || s.name === "Last close");
@@ -168,7 +172,13 @@
       if (!first) first = { dn, up, atm };
       now.push(`${s.name}: at the price ${pct(atm)}; 5% below (puts) ${pct(dn)}; 5% above (calls) ${pct(up)}.`);
     });
-    if (!first) return R();
+    if (!first) {                                     // strikes too few or too close together to read 5% either side
+      const s0 = (o.series || []).map((s) => (s.data || []).map((d) => [xv(d), yv(d)]).filter((d) => fin(d[0]) && fin(d[1])).sort((x, y) => x[0] - y[0])).find((p) => p.length >= 2);
+      if (!s0) return R(["No strikes traded with usable prices at the last close, so there is no smile to read."], ["Options here are thinly traded: prices from a handful of trades are not a reliable read of IV."], []);
+      const atm = interp(s0, 0);
+      return R([`${fin(atm) ? `At the price IV is ${pct(atm)}; ` : ""}the strikes with usable prices only span ${spct(s0[0][0], 1)} to ${spct(s0[s0.length - 1][0], 1)} from the price, too narrow to compare puts 5% below with calls 5% above.`],
+        ["Options here are thinly traded away from the price, so the shape of the smile cannot be read reliably."], []);
+    }
     const tilt = first.dn - first.up;
     return R(now, [
       tilt > 0.01 ? "Puts below the price cost more than calls above it: traders pay more to protect against a fall than to bet on a rise. That is the usual lopsided smile for Indian indices."
@@ -553,6 +563,61 @@
     return s ? R([`From ${day(xs[s.fi])} to ${day(xs[s.li])} the price moved ${spct(s.last / s.first - 1)}, from ${num(s.first, 1)} to ${num(s.last, 1)}.`,
       `It is ${spct(s.last / s.hi - 1)} from the period's high (${num(s.hi, 1)} on ${day(xs[s.hiI])}) and ${spct(s.last / s.lo - 1)} from its low.`],
       [s.last / s.hi > 0.97 ? "Trading close to the top of its range." : s.last / s.lo < 1.03 ? "Trading close to the bottom of its range." : "Trading inside its range."], []) : R();
+  };
+
+  E.mcxh = (o) => {                                // MCX daily history (private, from Fyers)
+    const r = E.spark(o);
+    if (!r.now.length) return r;
+    const xs = xcat(o), [a, b] = window_(o), v = series(o, 0);
+    const lr = []; for (let i = Math.max(a + 1, b - 20); i <= b; i++) if (fin(v[i]) && fin(v[i - 1])) lr.push(Math.log(v[i] / v[i - 1]));
+    const m = lr.reduce((x, y) => x + y, 0) / (lr.length || 1);
+    const rv = lr.length > 9 ? Math.sqrt(lr.reduce((x, y) => x + (y - m) ** 2, 0) / (lr.length - 1) * 252) : null;
+    if (fin(rv)) r.now.push(`Over the last 21 sessions shown it moved like ${pct(rv)} a year: a typical day of about ${(rv / 16 * 100).toFixed(2)}%.`);
+    r.means.push("A continuous future joins each expiring contract to the next, so a small step can appear at a roll; the trend and the size of moves are what to read.");
+    r.watch.push("Compare the realised move here with what the live options price (the live panel above): options well above recent movement are dear.");
+    return R(r.now, r.means, r.watch);
+  };
+
+  E.nwk = (o) => {                                 // a news situation: stories a week over the past year
+    const xs = xcat(o) || [], v = (series(o, 0) || []).map((x) => (fin(x) ? x : 0));
+    if (!v.length) return R(["No stories about this situation in the past year."], [], []);
+    const total = v.reduce((a, x) => a + x, 0);
+    if (!total) return R(["No stories about this situation in the past year."], ["It is quiet: nothing in the feed matched it."], []);
+    const sorted = [...v].sort((a, b) => a - b), med = sorted[Math.floor(sorted.length / 2)];
+    let pk = 0; v.forEach((x, i) => { if (x > v[pk]) pk = i; });
+    const last = v[v.length - 1], prev = v.length > 1 ? v[v.length - 2] : null, quietWeeks = v.filter((x) => !x).length;
+    return R([
+      `The latest week (from ${day(xs[xs.length - 1])}) has ${num(last)} stor${last === 1 ? "y" : "ies"}${prev !== null ? `, against ${num(prev)} the week before` : ""}; a typical week this year had ${num(med)}.`,
+      `The busiest week was from ${day(xs[pk])}, with ${num(v[pk])}. ${quietWeeks ? `${quietWeeks} of ${v.length} weeks had none.` : "Every week had some coverage."}`,
+    ], [
+      last > Math.max(2 * med, med + 3) ? "Coverage is well above its usual level: the situation is live now, and markets tend to be more sensitive to it." :
+        last === 0 && med > 0 ? "Coverage has gone quiet compared with its year: the situation is in the background for now." :
+        "Coverage is around its usual level for the year.",
+      "The latest bar may be a week still in progress, so it can grow before the week ends.",
+    ], ["A sudden jump in weekly stories, especially with the Live headlines badge lit, is the early sign the situation is moving again."]);
+  };
+
+  E.payoff = (o) => {                              // the Strategy lab's payoff chart
+    const xs = (xcat(o) || []).map(Number), ex = series(o, "At expiry"), td = series(o, "Today");
+    if (!ex || !ex.length) return R();
+    let hi = 0, lo = 0; ex.forEach((v, i) => { if (v > ex[hi]) hi = i; if (v < ex[lo]) lo = i; });
+    const ml = (((o.series || [])[0] || {}).markLine || {}).data || [];
+    const fi = ml.map((d) => d && d.xAxis).find((v) => Number.isInteger(v));
+    const mid = Number.isInteger(fi) ? fi : Math.floor(xs.length / 2), be = [];
+    for (let i = 1; i < ex.length; i++) if ((ex[i - 1] < 0) !== (ex[i] < 0)) be.push(xs[i]);
+    const endsUp = ex[ex.length - 1] > ex[ex.length - 2] + 1e-6, endsDn = ex[0] > ex[1] + 1e-6;
+    return R([
+      `At expiry this structure makes the most, about ₹${num(ex[hi])}, near ${num(xs[hi])}, and loses the most, about ₹${num(-ex[lo])}, near ${num(xs[lo])} (within the range drawn).`,
+      be.length ? `It breaks even near ${be.map((b) => num(b)).join(" and ")}.` : "It does not cross zero in the range drawn.",
+      td && fin(td[hi]) ? `Valued today (dashed) it would show ₹${num(td[hi])} at that best price: the gap to the expiry line is time value still in the options, which runs off as expiry nears.` : "",
+    ], [
+      ex[mid] > ex[0] && ex[mid] > ex[ex.length - 1] ? "It profits when the price stays near the middle: a bet that the market moves less than the options price in." :
+        ex[mid] < ex[0] && ex[mid] < ex[ex.length - 1] ? "It profits when the price moves far either way: a bet that the market moves more than the options price in." :
+        ex[ex.length - 1] > ex[0] ? "It profits as the price rises: a directional view up." : "It profits as the price falls: a directional view down.",
+      endsUp || endsDn ? "One end keeps rising in the drawn range: the gain there is open-ended." : "",
+      ex[lo] < 0 && (ex[0] === ex[lo] || ex[ex.length - 1] === ex[lo]) ? "Its worst case is at an edge of the range: if a sold option is uncovered the loss keeps growing past it." : "",
+    ], ["Theta and vega in the tiles above: they say what one day and one vol point do before expiry.",
+      "These are model prices from the close; a real fill pays the spread, and costs come on top."]);
   };
 
   E.liveIntra = (o) => {

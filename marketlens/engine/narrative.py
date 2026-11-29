@@ -187,7 +187,8 @@ def realised_card(name, rv21, p, rv5, rv63, comp_p):
     s = (f"{name} has actually been moving about {pct(daily(rv21), 2)} a day this past month: {level(p)} for it "
          f"against the past year.")
     if rv5 is not None and rv63 and rv5 / rv63 < 0.6:
-        s += " The last week has been unusually quiet. Quiet spells tend to end with bigger moves, in either direction."
+        s += (" The last week has been unusually quiet. Quiet weeks usually get livelier, but on this app's own record "
+              "the next two weeks mostly stay calmer than normal: calm tends to last.")
     a = (f"RV21 {pct(rv21)} ({ordinal(p)} percentile of the past year), RV5 {pct(rv5)}, RV63 {pct(rv63)}; "
          f"RV5/RV63 compression at the {ordinal(comp_p)} percentile.")
     return {"simple": s, "analyst": a, "tone": tone(p)}

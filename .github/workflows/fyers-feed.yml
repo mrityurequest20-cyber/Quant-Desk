@@ -153,6 +153,14 @@ jobs:
         env:
           FYERS_SECRET_ID: ${{ secrets.FYERS_SECRET_ID }}
         run: deploy/fyers-token.sh export
+      - name: MCX daily history to the private relay (MarketLens Commodities; a few calls a commodity; never stops the feed)
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          FYERS_APP_ID: ${{ secrets.FYERS_APP_ID }}
+          LIVE_URL: ${{ vars.LIVE_URL }}
+          LIVE_INGEST_TOKEN: ${{ secrets.LIVE_INGEST_TOKEN }}
+        run: python -m quantdesk data fyers-history
       - name: Stream MCX and currency to the live relay
         env:
           MARKET_TAPE_DIR: runtime/tape          # every quote handed to the relay is also kept (audit K-20)
