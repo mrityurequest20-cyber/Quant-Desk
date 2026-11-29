@@ -202,7 +202,8 @@ def _news_teachers(a) -> int:
                         store.push(a.out, [path.name])
                     except Exception as e:                            # noqa: BLE001 - the next save tries again
                         print(f"push of {path.name} failed ({type(e).__name__})")
-        futs = {ex.submit(NT.label_with, p, v["model"], stories, a.out, a.minutes * 60, on_save=push): p for p, v in live.items()}
+        futs = {ex.submit(NT.label_with, p, v["model"], stories, a.out, a.minutes * 60, on_save=push,
+                          alternates=v.get("alternates")): p for p, v in live.items()}
         for f in cf.as_completed(futs):
             try:
                 print(json.dumps(f.result()))

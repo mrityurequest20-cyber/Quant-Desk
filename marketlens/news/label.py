@@ -169,7 +169,11 @@ def parse(text: str, ids: list[str]) -> list[dict]:
     except (ValueError, KeyError, TypeError):
         return []
     out, seen = [], set()
+    if not isinstance(labels, list):
+        return []
     for lab in labels:
+        if not isinstance(lab, dict):
+            continue
         i = lab.get("i")
         if not isinstance(i, int) or not 0 <= i < len(ids) or i in seen:
             continue

@@ -154,3 +154,63 @@ def test_a_trial_sends_one_real_request_per_teacher_and_counts_the_labels_that_p
     assert ok["status"] == 200 and ok["labels_ok"] == 10 and ok["of"] == 10
     bad = T.trial(stories(12), {"groq": {"model": "m"}}, session=Limited([], good))["groq"]
     assert bad["status"] == 429 and "TPM" in bad["error"] and "sk-secret" not in bad["error"]
+
+
+class Script(FakeSession):
+    """Answers each labelling request from a script: an int is that HTTP status, "timeout" raises, "junk" is a malformed
+    answer, None is a good answer (with a token count)."""
+    def __init__(self, script, tokens=4000):
+        super().__init__([], good)
+        self.script, self.tokens, self.models_used = list(script), tokens, []
+
+    def post(self, url, headers=None, json=None, timeout=None):
+        import requests
+        self.models_used.append(json["model"])
+        step = self.script.pop(0) if self.script else None
+        if step == "timeout":
+            raise requests.exceptions.ReadTimeout()
+        if isinstance(step, int):
+            r = Resp(step, text="busy")
+            r.headers = {"retry-after": "7"} if step == 429 else {}
+            return r
+        if step == "junk":
+            return Resp(200, {"choices": [{"message": {"content": '{"labels": ["oops", 3]}'}}], "usage": {"total_tokens": 10}})
+        r = super().post(url, headers, json, timeout)
+        r._b["usage"] = {"total_tokens": self.tokens}
+        return r
+
+
+def run(tmp_path, session, n=20, **kw):
+    sleeps = []
+    out = T.label_with("groq", "m1", stories(n), tmp_path, budget_s=1e9, session=session, say=lambda *a: None,
+                       sleep=sleeps.append, **kw)
+    return out, sleeps
+
+
+def test_an_overloaded_or_slow_provider_is_retried_on_the_same_stories(tmp_path, monkeypatch):
+    monkeypatch.setenv("GROQ_KEY", "k")
+    out, _ = run(tmp_path, Script([503, "timeout", None, None]))
+    assert out["new"] == 20 and out["failed"] == 2                 # nothing skipped: both failures were retried
+
+
+def test_a_model_that_keeps_failing_is_swapped_for_the_next_offered(tmp_path, monkeypatch):
+    monkeypatch.setenv("GROQ_KEY", "k")
+    s = Script(["timeout"] * 4)
+    out, _ = run(tmp_path, s, alternates=["m2"])
+    assert out["new"] == 20 and out["model"] == "m2" and s.models_used[:4] == ["m1"] * 4 and set(s.models_used[4:]) == {"m2"}
+
+
+def test_a_malformed_answer_costs_its_stories_and_never_stops_the_run(tmp_path, monkeypatch):
+    monkeypatch.setenv("GROQ_KEY", "k")
+    out, _ = run(tmp_path, Script(["junk", None]))
+    assert out["new"] == 10 and out["requests"] == 2
+
+
+def test_the_pace_follows_the_tokens_per_minute_cap_and_the_providers_retry_after(tmp_path, monkeypatch):
+    monkeypatch.setenv("GROQ_KEY", "k")
+    out, sleeps = run(tmp_path, Script([None, 429, None], tokens=3750))
+    assert out["new"] == 20
+    assert 30 in [round(x) for x in sleeps]                       # 3,750 tokens of a 7,500-a-minute cap: half a minute
+    assert any(x >= 7 for x in sleeps)                            # the 429 waited at least as long as retry-after said
+    assert T._retry_after({"x-ratelimit-reset-tokens": "2m52.8s"}) == 172.8 and T._retry_after({"retry-after": "5"}) == 5.0
+    assert T._retry_after({"x-ratelimit-reset-tokens": "585ms"}) == 0.585 and T._retry_after({}) is None
