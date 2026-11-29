@@ -208,6 +208,9 @@ class Run:
         self.state["requests"] += n_req
         self.state_path.write_text(json.dumps(self.state, indent=1))
 
+    def persist(self):
+        self.state_path.write_text(json.dumps(self.state, indent=1))
+
     def files(self) -> list[str]:
         return [p.name for p in (self.lab_path, self.state_path) if p.exists()]
 
@@ -251,13 +254,67 @@ def estimate(client, reqs: list[dict], model: str, sample: int = 5, out_per_stor
             "usd": round(cost(usage, model), 4), "assumed_output_per_story": out_per_story}
 
 
+def _collect(client, run: Run, pend: dict, say, sleep, poll_s: int, max_wait_s: float) -> bool:
+    """Wait for a sent batch and save its labels and cost. False if it is still running after max_wait_s (it stays
+    pending in the run's state, and the next run collects it instead of paying for it again)."""
+    waited = 0
+    while True:
+        b = client.messages.batches.retrieve(pend["id"])
+        if b.processing_status == "ended":
+            break
+        if waited >= max_wait_s:
+            say(f"batch {pend['id']} still running after {waited}s; it stays pending and the next run collects it")
+            return False
+        sleep(poll_s)
+        waited += poll_s
+    labels, spent, bad = [], 0.0, 0
+    for res in client.messages.batches.results(pend["id"]):
+        ids = pend["map"].get(res.custom_id)
+        if ids is None:
+            continue
+        if res.result.type != "succeeded":
+            bad += 1
+            continue
+        msg = res.result.message
+        spent += cost(msg.usage, run.model)
+        if msg.stop_reason != "end_turn":
+            bad += 1
+            continue
+        text = next((blk.text for blk in msg.content if blk.type == "text"), "")
+        labels.extend(parse(text, ids))
+    run.state.pop("pending", None)
+    run.save(labels, spent, pend["id"], len(pend["map"]))
+    say(f"  batch {pend['id']}: {len(labels)} labels, {bad} requests failed, ${spent:.4f}; total ${run.state['spent']:.4f}")
+    return True
+
+
 def label(client, reqs: list[dict], run: Run, cap_usd: float, tranche: int = 400, poll_s: int = 60,
-          say=print, sleep=time.sleep, max_wait_s: int = 6 * 3600) -> dict:
-    """Send the requests not yet labelled, a tranche at a time, under the cap. Returns the run's totals."""
+          say=print, sleep=time.sleep, max_wait_s: int = 6 * 3600, budget_s: float | None = None,
+          on_save=lambda: None, clock=time.monotonic) -> dict:
+    """Send the requests not yet labelled, a tranche at a time, under the cap. Returns the run's totals.
+
+    Nothing paid for is ever lost or paid twice: a batch's id, and which stories each of its requests holds, are saved
+    (and pushed, through on_save) the moment it is sent, so a run that is stopped mid-wait leaves it pending and the next
+    run collects it instead of sending it again; labels and spend are saved and pushed after every tranche, not only at
+    the end; and no new tranche starts once budget_s (the job's own time limit, less a margin) has run out."""
+    t0 = clock()
+    left = lambda: max_wait_s if budget_s is None else max(0.0, min(max_wait_s, budget_s - (clock() - t0)))
+    if run.state.get("pending"):
+        say(f"collecting batch {run.state['pending']['id']} left pending by an earlier run")
+        if not _collect(client, run, run.state["pending"], say, sleep, poll_s, left()):
+            return run.state
+        on_save()
     todo = [r for r in reqs if not all(i in run.done for i in r["ids"])]
     say(f"{len(todo)} of {len(reqs)} requests still to label; spent so far ${run.state['spent']:.4f} of ${cap_usd:.2f}")
     per_req = None
+    for b in reversed(run.state.get("batches", [])):                  # the last tranche's cost per request, for the cap check
+        if b.get("requests"):
+            per_req = b["cost"] / b["requests"]
+            break
     for start in range(0, len(todo), tranche):
+        if budget_s is not None and clock() - t0 > budget_s:
+            say("time budget reached: stopping cleanly; the next run continues")
+            break
         part = todo[start:start + tranche]
         projected = (per_req or 0) * len(part)
         if per_req is not None and run.state["spent"] + projected > cap_usd:
@@ -268,36 +325,15 @@ def label(client, reqs: list[dict], run: Run, cap_usd: float, tranche: int = 400
             part = part[:n_fit]
         batch = client.messages.batches.create(requests=[{"custom_id": r["custom_id"], "params": r["params"]} for r in part])
         say(f"batch {batch.id}: {len(part)} requests")
-        waited = 0
-        while True:
-            b = client.messages.batches.retrieve(batch.id)
-            if b.processing_status == "ended":
-                break
-            if waited > max_wait_s:
-                say(f"batch {batch.id} still running after {waited}s; the next run collects it")
-                return run.state
-            sleep(poll_s)
-            waited += poll_s
-        by_id = {r["custom_id"]: r for r in part}
-        labels, spent, bad = [], 0.0, 0
-        for res in client.messages.batches.results(batch.id):
-            r = by_id.get(res.custom_id)
-            if r is None:
-                continue
-            if res.result.type != "succeeded":
-                bad += 1
-                continue
-            msg = res.result.message
-            spent += cost(msg.usage, run.model)
-            if msg.stop_reason != "end_turn":
-                bad += 1
-                continue
-            text = next((blk.text for blk in msg.content if blk.type == "text"), "")
-            labels.extend(parse(text, r["ids"]))
-        run.save(labels, spent, batch.id, len(part))
-        per_req = spent / max(1, len(part))
-        say(f"  {len(labels)} labels, {bad} requests failed, ${spent:.4f} (per request ${per_req:.5f}); "
-            f"total ${run.state['spent']:.4f}")
+        run.state["pending"] = {"id": batch.id, "map": {r["custom_id"]: r["ids"] for r in part}}
+        run.persist()
+        on_save()
+        if not _collect(client, run, run.state["pending"], say, sleep, poll_s, left()):
+            on_save()
+            return run.state
+        last = run.state["batches"][-1]
+        per_req = last["cost"] / max(1, last["requests"])
+        on_save()
     return run.state
 
 

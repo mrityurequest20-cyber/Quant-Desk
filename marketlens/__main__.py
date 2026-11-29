@@ -247,11 +247,11 @@ def _news_label(a) -> int:
     other = NL.total_spent(a.out, but=run.state_path.name)
     cap = min(a.cap, NL.TOTAL_BUDGET - other)                 # the owner's $13 covers labels, audit and briefs together
     print(f"cap for this run ${cap:.2f} (the rest of the job has spent ${other:.4f} of ${NL.TOTAL_BUDGET:.2f})")
-    try:
-        print(json.dumps(NL.label(client, reqs, run, cap), indent=1))
+    push = (lambda: stores["l"].push(a.out, run.files())) if "l" in stores else (lambda: None)
+    try:                                  # labels and spend are pushed after every tranche; the job has 360 minutes, the run stops starting tranches at 320
+        print(json.dumps(NL.label(client, reqs, run, cap, budget_s=320 * 60, on_save=push), indent=1))
     finally:
-        if "l" in stores:
-            stores["l"].push(a.out, run.files())
+        push()
     return 0
 
 if __name__ == "__main__":
