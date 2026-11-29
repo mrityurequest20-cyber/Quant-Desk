@@ -1,0 +1,101 @@
+"""The free teachers (news/teachers.py): probe finds the model and prints no key; labels are checked against the schema
+and resumable; a rate limit backs off without losing stories; and the vote weights each teacher by its grade against Opus."""
+import json
+from types import SimpleNamespace as NS
+
+import pandas as pd
+
+from marketlens.news import label as NL, teachers as T
+
+
+class Resp:
+    def __init__(self, status, body=None, text=""):
+        self.status_code, self._b, self.text = status, body, text
+        self.ok = 200 <= status < 300
+
+    def json(self):
+        return self._b
+
+    def raise_for_status(self):
+        if not self.ok:
+            raise RuntimeError(self.status_code)
+
+
+class FakeSession:
+    def __init__(self, models, answer, limited=0):
+        self.models, self.answer, self.limited, self.posts = models, answer, limited, []
+
+    def get(self, url, headers=None, timeout=None):
+        return Resp(200, {"data": [{"id": m} for m in self.models]})
+
+    def post(self, url, headers=None, json=None, timeout=None):
+        self.posts.append(json)
+        if json.get("max_tokens") == 5:
+            return Resp(200, {"choices": [{"message": {"content": "OK"}}]})
+        if self.limited:
+            self.limited -= 1
+            return Resp(429)
+        items = __import__("json").loads(json["messages"][1]["content"].split("\n", 1)[1])
+        return Resp(200, {"choices": [{"message": {"content": "```json\n" + __import__("json").dumps({"labels": [self.answer(it) for it in items]}) + "\n```"}}]})
+
+
+def good(it):
+    return {"i": it["i"], "relevant": True, "event_type": "results", "market_report": False, "scheduled": True, "surprise": "positive",
+            "novelty": "new", "importance": "high", "targets": [{"symbol": "INFY", "role": "primary", "view": "up"}, {"symbol": "XYZ", "role": "primary", "view": "up"}],
+            "channels": [{"channel": "company", "direction": "up"}, {"channel": "made_up", "direction": "up"}]}
+
+
+def stories(n):
+    return pd.DataFrame([{"id": f"s{k}", "ts": pd.Timestamp("2024-01-02", tz="UTC"), "ts_quality": "day", "source": "gnews", "kind": "headline",
+                          "symbol": "INFY", "title": f"Infosys beats estimates {k}", "summary": "", "publisher": "x", "query": "", "link": ""} for k in range(n)])
+
+
+def test_probe_picks_the_first_offered_model_and_never_shows_the_key(monkeypatch):
+    monkeypatch.setenv("GROQ_KEY", "sk-secret-123")
+    for k in ("NVIDIA_KEY", "GEMINI_KEY", "OLLAMA_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    out = T.probe(FakeSession(["qwen/qwen3-32b", "llama-3.3-70b-versatile"], good))
+    assert out["groq"] == {"ok": True, "model": "llama-3.3-70b-versatile", "status": 200, "models_listed": 2}
+    assert out["nvidia"]["ok"] is False and "sk-secret" not in json.dumps(out)
+
+
+def test_labels_are_schema_checked_resumable_and_survive_a_rate_limit(tmp_path, monkeypatch):
+    monkeypatch.setenv("GROQ_KEY", "k")
+    st = stories(25)
+    s = FakeSession([], good, limited=2)
+    r = T.label_with("groq", "m", st, tmp_path, budget_s=1e9, session=s, say=lambda *a: None, sleep=lambda x: None)
+    labs = [json.loads(x) for x in (tmp_path / "labels_groq.jsonl").read_text().splitlines()]
+    assert r["new"] == 25 and len(labs) == 25
+    assert labs[0]["targets"] == [{"symbol": "INFY", "role": "primary", "view": "up"}]          # the made-up symbol dropped
+    assert labs[0]["channels"] == [{"channel": "company", "direction": "up"}]                   # and the made-up channel
+    again = T.label_with("groq", "m", st, tmp_path, budget_s=1e9, session=FakeSession([], good), say=lambda *a: None, sleep=lambda x: None)
+    assert again["new"] == 0 and again["total"] == 25                                            # nothing labelled twice
+
+
+def test_a_label_with_a_value_outside_the_schema_is_dropped():
+    assert T.clean({"id": "a", **{k: v for k, v in good({"i": 0}).items() if k != "i"}}) is not None
+    bad = {"id": "a", **{k: v for k, v in good({"i": 0}).items() if k != "i"}, "event_type": "earnings!"}
+    assert T.clean(bad) is None
+
+
+def test_the_vote_follows_the_teachers_that_agree_with_opus():
+    def lab(et, imp="high", tg=("INFY",)):
+        return {"relevant": True, "market_report": False, "scheduled": False, "surprise": "none", "novelty": "new", "importance": imp,
+                "event_type": et, "targets": [{"symbol": s, "role": "primary", "view": "up"} for s in tg], "channels": []}
+    ids = [f"s{k}" for k in range(300)]
+    opus = pd.DataFrame([{"id": i, **lab("results")} for i in ids]).set_index("id")
+    good_t = pd.DataFrame([{"id": i, **lab("results")} for i in ids]).set_index("id")
+    poor_t = pd.DataFrame([{"id": i, **lab("other", tg=("TCS",))} for i in ids]).set_index("id")
+    w = T.weights({"haiku": good_t, "groq": good_t.copy(), "nvidia": poor_t}, opus)
+    assert w["haiku"]["event_type"] == 1.0 and w["nvidia"]["event_type"] == 0.0
+    new = pd.DataFrame([{"id": "n1", **lab("results")}]).set_index("id")
+    v = T.vote({"haiku": new, "groq": new.copy(), "nvidia": pd.DataFrame([{"id": "n1", **lab("other", tg=("TCS",))}]).set_index("id")}, w)
+    assert v.loc["n1", "event_type"] == "results" and [t["symbol"] for t in v.loc["n1", "targets"]] == ["INFY"] and v.loc["n1", "teachers"] == 3
+
+
+def test_consensus_grades_every_teacher_but_never_votes_with_opus(tmp_path):
+    rows = [{"id": f"s{k}", **{k2: v for k2, v in good({"i": 0}).items() if k2 != "i"}} for k in range(250)]
+    for name in ("opus", "haiku", "groq"):
+        (tmp_path / f"labels_{name}.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    voted, rep = T.consensus(tmp_path)
+    assert set(rep["teachers"]) == {"haiku", "groq"} and len(voted) == 250 and int(voted["teachers"].max()) == 2

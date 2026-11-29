@@ -1,0 +1,256 @@
+"""News P4b: more teachers for the student, from the owner's free API keys (Groq, NVIDIA, Gemini, Ollama).
+
+Each teacher labels stories exactly as Claude did: the same instructions (label.SYSTEM) and the same fields, checked
+against the same lists (a label with a value outside them is dropped, never guessed into shape). Each is GRADED against
+the Opus audit before it counts, and the student then learns from a vote of every teacher (Haiku included), each
+teacher weighted, field by field, by how well it agreed with Opus. A teacher that agrees poorly gets little or no
+weight; several decent teachers voting give cleaner labels than any one of them.
+
+Free tiers have rate limits, so labelling is slow, resumable and accumulates: each run labels what it can in its time
+budget (the Opus audit stories first, so every teacher can be graded; then the stories most worth a second opinion),
+saves after every request, and the next run continues. Keys are read from the environment, sent only to their own
+provider, and never printed.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+from pathlib import Path
+
+import pandas as pd
+
+from . import label as NL
+from . import student as SM
+
+# OpenAI-compatible chat endpoints; the model is the first of `models` the provider lists for this key (probe())
+PROVIDERS = {
+    "groq": {"base": "https://api.groq.com/openai/v1", "env": "GROQ_KEY", "rpm": 25,
+             "models": ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "meta-llama/llama-4-maverick-17b-128e-instruct", "qwen/qwen3-32b"]},
+    "nvidia": {"base": "https://integrate.api.nvidia.com/v1", "env": "NVIDIA_KEY", "rpm": 30,
+               "models": ["meta/llama-3.3-70b-instruct", "nvidia/llama-3.3-nemotron-super-49b-v1.5", "nvidia/llama-3.1-nemotron-70b-instruct",
+                          "deepseek-ai/deepseek-v3.1", "qwen/qwen3-235b-a22b"]},
+    "gemini": {"base": "https://generativelanguage.googleapis.com/v1beta/openai", "env": "GEMINI_KEY", "rpm": 8,
+               "models": ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"]},
+    "ollama": {"base": "https://ollama.com/v1", "env": "OLLAMA_KEY", "rpm": 20,
+               "models": ["gpt-oss:120b", "gpt-oss:20b", "deepseek-v3.1:671b", "qwen3-coder:480b"]},
+}
+PER_REQUEST = 10
+SINGLE = SM.SINGLE
+FIELD_ENUMS = {"event_type": set(NL.EVENT_TYPES), "surprise": {"positive", "negative", "mixed", "none", "unknown"},
+               "novelty": {"new", "update", "rehash"}, "importance": {"low", "medium", "high", "critical"}}
+
+INSTRUCT = NL.SYSTEM + """
+
+Answer with ONE JSON object and nothing else: {"labels": [ ... one object per story, in any order ... ]}. Each object has
+exactly these keys: "i" (the story's number), "relevant" (true/false), "event_type" (one of: """ + ", ".join(NL.EVENT_TYPES) + """),
+"market_report" (true/false), "scheduled" (true/false), "surprise" (positive/negative/mixed/none/unknown), "novelty"
+(new/update/rehash), "importance" (low/medium/high/critical), "targets" (a list of {"symbol", "role": primary/secondary,
+"view": up/down/unclear}; symbols only from the universe), "channels" (a list of {"channel", "direction": up/down}; channels
+only from: """ + ", ".join(NL.CHANNELS) + """)."""
+
+
+def key(provider: str) -> str:
+    return (os.environ.get(PROVIDERS[provider]["env"]) or "").strip()
+
+
+def _post(session, url, k, body, timeout=90):
+    return session.post(url, headers={"Authorization": f"Bearer {k}", "Content-Type": "application/json"}, json=body, timeout=timeout)
+
+
+def probe(session=None) -> dict:
+    """Which keys are set and answer, and the model each will use. Prints no key."""
+    import requests
+    session = session or requests.Session()
+    out = {}
+    for p, spec in PROVIDERS.items():
+        k = key(p)
+        if not k:
+            out[p] = {"ok": False, "why": "no key in the environment"}
+            continue
+        try:
+            r = session.get(spec["base"] + "/models", headers={"Authorization": f"Bearer {k}"}, timeout=30)
+            have = [m.get("id", "") for m in (r.json().get("data") or [])] if r.ok else []
+            model = next((m for m in spec["models"] if m in have or ("models/" + m) in have), None) or (spec["models"][0] if not have else None)
+            if model is None:
+                out[p] = {"ok": False, "why": f"none of the preferred models is offered ({len(have)} models listed)"}
+                continue
+            t = _post(session, spec["base"] + "/chat/completions", k, {"model": model, "max_tokens": 5, "messages": [{"role": "user", "content": "Reply OK"}]}, 60)
+            out[p] = {"ok": t.ok, "model": model, "status": t.status_code, "models_listed": len(have)}
+            if not t.ok:
+                out[p]["why"] = (t.text or "")[:160].replace(k, "***")
+        except Exception as e:                                    # noqa: BLE001 - a provider that cannot be reached is reported, not raised
+            out[p] = {"ok": False, "why": f"{type(e).__name__}"}
+    return out
+
+
+def clean(lab: dict) -> dict | None:
+    """A teacher's label kept only if every value is one the schema allows (lists keep their valid items)."""
+    try:
+        out = {"id": lab["id"]}
+        for f in ("relevant", "market_report", "scheduled"):
+            if not isinstance(lab.get(f), bool):
+                return None
+            out[f] = lab[f]
+        for f, allowed in FIELD_ENUMS.items():
+            if lab.get(f) not in allowed:
+                return None
+            out[f] = lab[f]
+        out["targets"] = [{"symbol": t["symbol"], "role": t.get("role") if t.get("role") in ("primary", "secondary") else "secondary",
+                           "view": t.get("view") if t.get("view") in ("up", "down", "unclear") else "unclear"}
+                          for t in (lab.get("targets") or []) if isinstance(t, dict) and t.get("symbol") in NL.SYMBOLS]
+        out["channels"] = [{"channel": c["channel"], "direction": c["direction"]} for c in (lab.get("channels") or [])
+                           if isinstance(c, dict) and c.get("channel") in NL.CHANNELS and c.get("direction") in ("up", "down")]
+        return out
+    except (KeyError, TypeError):
+        return None
+
+
+def _json_of(text: str) -> str:
+    t = (text or "").strip()
+    if t.startswith("```"):
+        t = t.strip("`")
+        t = t[t.find("{"):]
+    a, b = t.find("{"), t.rfind("}")
+    return t[a:b + 1] if a >= 0 and b > a else t
+
+
+def label_with(provider: str, model: str, stories: pd.DataFrame, out: Path, budget_s: float, session=None,
+               say=print, sleep=time.sleep, clock=time.monotonic) -> dict:
+    """Label `stories` (in order) with one provider until the time budget runs out; resumable (labels_<provider>.jsonl)."""
+    import requests
+    session = session or requests.Session()
+    spec, k = PROVIDERS[provider], key(provider)
+    path = Path(out) / f"labels_{provider}.jsonl"
+    done = set(SM.teacher(path).index) if path.exists() else set()
+    todo = stories[~stories["id"].isin(done)]
+    gap = 60.0 / spec["rpm"]
+    t0, n_ok, n_req, n_bad, wait = clock(), 0, 0, 0, gap
+    i, limited = 0, 0
+    while i < len(todo):
+        if clock() - t0 > budget_s:
+            break
+        part = todo.iloc[i:i + PER_REQUEST]
+        items = [{"i": j, **NL.story_text(r)} for j, r in enumerate(part.itertuples())]
+        body = {"model": model, "temperature": 0, "max_tokens": 4000, "response_format": {"type": "json_object"},
+                "messages": [{"role": "system", "content": INSTRUCT}, {"role": "user", "content": "Label these stories:\n" + json.dumps(items, ensure_ascii=False)}]}
+        try:
+            r = _post(session, spec["base"] + "/chat/completions", k, body)
+            n_req += 1
+            if r.status_code == 429:                              # rate limited: back off, the same stories are retried
+                limited += 1
+                if limited > 12:                                  # a daily quota spent: stop for today, the next run continues
+                    say(f"  {provider}: still rate limited after {limited} waits; stopping for today")
+                    break
+                wait = min(wait * 2, 120)
+                sleep(wait)
+                continue
+            wait, limited = gap, 0
+            r.raise_for_status()
+            text = r.json()["choices"][0]["message"]["content"]
+        except Exception as e:                                    # noqa: BLE001 - one bad answer costs its ten stories this run, not the run
+            n_bad += 1
+            say(f"  {provider}: request failed ({type(e).__name__})")
+            sleep(gap)
+            i += PER_REQUEST                                      # these ten are tried again by the next run
+            if n_bad > 20 and n_ok == 0:
+                break
+            continue
+        labs = [c for c in (clean(x) for x in NL.parse(_json_of(text), list(part["id"]))) if c]
+        with path.open("a") as f:
+            for lab in labs:
+                f.write(json.dumps(lab, ensure_ascii=False) + "\n")
+        n_ok += len(labs)
+        i += PER_REQUEST
+        sleep(gap)
+    say(f"  {provider} ({model}): {n_ok} labels in {n_req} requests, {n_bad} failed; {len(done) + n_ok} in all")
+    return {"provider": provider, "model": model, "new": n_ok, "total": len(done) + n_ok, "requests": n_req, "failed": n_bad}
+
+
+def order(stories: pd.DataFrame, opus: pd.DataFrame, seed: int = 11) -> pd.DataFrame:
+    """What the free teachers label first: every Opus audit story (so each teacher can be graded), then a shuffled
+    sample of the rest, so each run adds second opinions across all years and sources."""
+    a = stories[stories["id"].isin(set(opus.index))]
+    b = stories[~stories["id"].isin(set(opus.index))].sample(frac=1.0, random_state=seed)
+    return pd.concat([a, b], ignore_index=True)
+
+
+# ---- the vote ----------------------------------------------------------------------------------------------------
+def weights(teachers: dict[str, pd.DataFrame], opus: pd.DataFrame, min_n: int = 200, floor: float = 0.0) -> dict[str, dict]:
+    """Each teacher's weight per field: its agreement with Opus, above chance-level noise; a teacher graded on fewer
+    than min_n audit stories gets no vote yet."""
+    w = {}
+    for name, lab in teachers.items():
+        a = SM.agreement(lab, opus)
+        if a.get("n", 0) < min_n:
+            w[name] = {"n": a.get("n", 0)}
+            continue
+        w[name] = {"n": a["n"], **{f: max(floor, a.get(f, 0.0)) for f in SINGLE}, "channels": a.get("channels_f1", 0.0),
+                   "targets": a.get("targets_f1", 0.0), "view": a.get("view", 0.0)}
+    return w
+
+
+def vote(teachers: dict[str, pd.DataFrame], w: dict[str, dict]) -> pd.DataFrame:
+    """One label per story: each field the weighted vote of the teachers that labelled it (weights from weights());
+    a list item kept when the teachers naming it carry at least half the weight. A story only one teacher labelled
+    keeps that teacher's label."""
+    if not teachers:
+        return pd.DataFrame()
+    count = pd.Series(0, index=pd.Index(sorted(set().union(*[set(t.index) for t in teachers.values()]))))
+    for t in teachers.values():
+        count.loc[count.index.isin(t.index)] += 1
+    single = count[count == 1].index
+    solo = [t.loc[t.index.isin(single), [c for c in t.columns if c in SINGLE + ["channels", "targets"]]].assign(teachers=1)
+            for t in teachers.values()]                           # a story one teacher labelled keeps that label, as is
+    rows = []
+    for sid in count[count > 1].index:
+        have = [(n, t.loc[sid]) for n, t in teachers.items() if sid in t.index and len(w.get(n, {})) > 1]
+        if not have:
+            have = [(n, t.loc[sid]) for n, t in teachers.items() if sid in t.index][:1]
+            wt = lambda n, f: 1.0
+        else:
+            wt = lambda n, f: w[n].get(f, 0.0)
+        out = {"id": sid, "teachers": len(have)}
+        for f in SINGLE:
+            score = {}
+            for n, r in have:
+                v = r.get(f)
+                score[str(v)] = score.get(str(v), 0.0) + wt(n, f)
+            best = max(score, key=score.get)
+            out[f] = (best == "True") if f in ("relevant", "market_report", "scheduled") else best
+        tot = {f: sum(wt(n, f) for n, _ in have) or 1.0 for f in ("channels", "targets", "view")}
+        ch, tg = {}, {}
+        for n, r in have:
+            for c in r.get("channels") or []:
+                ch[(c["channel"], c["direction"])] = ch.get((c["channel"], c["direction"]), 0.0) + wt(n, "channels")
+            for t in r.get("targets") or []:
+                e = tg.setdefault(t["symbol"], {"w": 0.0, "view": {}})
+                e["w"] += wt(n, "targets")
+                e["view"][t.get("view", "unclear")] = e["view"].get(t.get("view", "unclear"), 0.0) + wt(n, "view")
+        best_dir = {}
+        for (c, d), s in ch.items():
+            if s >= 0.5 * tot["channels"] and s > best_dir.get(c, (None, 0.0))[1]:
+                best_dir[c] = (d, s)
+        out["channels"] = [{"channel": c, "direction": d} for c, (d, _) in sorted(best_dir.items())]
+        keep = sorted(((s, e) for s, e in tg.items() if e["w"] >= 0.5 * tot["targets"]), key=lambda x: -x[1]["w"])
+        out["targets"] = [{"symbol": s, "role": "primary" if k == 0 else "secondary", "view": max(e["view"], key=e["view"].get)}
+                          for k, (s, e) in enumerate(keep)]
+        rows.append(out)
+    voted = pd.DataFrame(rows).set_index("id") if rows else pd.DataFrame()
+    return pd.concat([*(x for x in solo if len(x)), voted]) if (len(voted) or any(len(x) for x in solo)) else pd.DataFrame()
+
+
+def consensus(folder: Path) -> tuple[pd.DataFrame, dict]:
+    """Every teacher's labels in the folder (Haiku and the free ones; never Opus, which grades them), graded and voted."""
+    folder = Path(folder)
+    opus = SM.teacher(folder / "labels_opus.jsonl")
+    teachers = {"haiku": SM.teacher(folder / "labels_haiku.jsonl")}
+    for p in PROVIDERS:
+        t = SM.teacher(folder / f"labels_{p}.jsonl")
+        if len(t):
+            teachers[p] = t
+    teachers = {n: t for n, t in teachers.items() if len(t)}
+    w = weights(teachers, opus) if len(opus) else {n: {"n": 0} for n in teachers}
+    report = {"teachers": {n: {"labels": int(len(t)), **SM.agreement(t, opus)} for n, t in teachers.items()} if len(opus) else {},
+              "weights": w}
+    return vote(teachers, w), report

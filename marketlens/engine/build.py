@@ -895,6 +895,28 @@ def premarket_block(wh, data: dict, overview: dict, out: Path, say=print) -> Non
         say(f"  premarket: FAILED {type(e).__name__}: {e}")
 
 
+def eventlib_block(news: Path | None, data: dict, out: Path, say=print) -> None:
+    """The event library (news/eventlib.py): what the market did after each kind of labelled news, per instrument,
+    from the labels in the news folder (Claude's, then the free student's) and the daily panels. Writes eventlib.json."""
+    if news is None or not any(Path(news).glob("labels_*.jsonl")):
+        return
+    try:
+        from ..news import corpus as NC, eventlib as EL, label as NL
+        pdir = out / "panels"
+        panels, kinds = {}, {}
+        for sym, d in data.items():
+            f = pdir / f"{U.slug(sym)}.parquet"
+            if f.exists():
+                p = pd.read_parquet(f)
+                p.index = pd.to_datetime(p.index)
+                panels[sym], kinds[sym] = p, d["meta"]["kind"]
+        lib = EL.build(NL.select(NC.Corpus(Path(news)).read()), EL.load_labels(Path(news)), panels, kinds)
+        (out / "eventlib.json").write_text(json.dumps(clean(lib), separators=(",", ":"), default=str))
+        say(f"  event library: {lib.get('events', 0)} events, {len(lib.get('groups', []))} groups")
+    except Exception as e:                          # the news is extra: it never stops the build
+        say(f"  event library: FAILED {type(e).__name__}: {e}")
+
+
 def trackrecord_block(out: Path, say=print) -> None:
     """The track record (engine/trackrecord.py): each reading the app prints, checked on sessions after the split only,
     pooled over every instrument and for NIFTY alone, plus the pre-market model's own record. Written to trackrecord.json."""
@@ -974,6 +996,7 @@ def build(warehouse: Path, out: Path, symbols: list[str] | None = None, say=prin
     (out / "overview.json").write_text(json.dumps(clean(overview), separators=(",", ":")))
     premarket_block(wh, data, overview, out, say)
     trackrecord_block(out, say)
+    eventlib_block(news, data, out, say)
     # MCX commodities' public side: the international benchmarks they track (engine/commodities.py), own file
     try:
         from . import commodities as CMD
