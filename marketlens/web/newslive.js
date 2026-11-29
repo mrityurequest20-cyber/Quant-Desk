@@ -36,7 +36,7 @@
   const toneWord = (t) => (t <= -0.25 ? "negative" : t >= 0.25 ? "positive" : "neutral");
 
   async function poll() {
-    if (typeof document !== "undefined" && (document.hidden || !document.getElementById("newsLive"))) return;   // only while a News page is open and visible
+    if (typeof document !== "undefined" && (document.hidden || !(document.getElementById("newsLive") || (location.hash || "").startsWith("#/picture")))) return;   // only while a News page or the market picture is open
     let k = "";
     try { k = localStorage.getItem(KEY) || ""; } catch (e) { k = ""; }
     if (!k) { N.mode = "nokey"; emit(); return; }
