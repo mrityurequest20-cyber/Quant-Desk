@@ -40,6 +40,12 @@ def main(argv=None) -> int:
     nl.add_argument("--cap", type=float, default=0.0, help="dollars this run may spend (run, audit)")
     nl.add_argument("--audit-n", type=int, default=1500)
     nl.add_argument("--release", default="", help="pull the corpus from / push labels to these releases: corpus,labels")
+    nt = sub.add_parser("news-teachers", help="news P4b: the free teachers (Groq, NVIDIA, Gemini, Ollama) label stories for the student")
+    nt.add_argument("--corpus", type=Path, required=True)
+    nt.add_argument("--out", type=Path, required=True)
+    nt.add_argument("--mode", choices=["probe", "label", "grade"], required=True)
+    nt.add_argument("--minutes", type=float, default=300, help="label: the time budget, shared by the teachers that answer")
+    nt.add_argument("--release", default="", help="pull the corpus from / push the labels to these releases: corpus,labels")
     ns = sub.add_parser("news-student", help="news P4: the free local model that learns Claude's labels and labels new news")
     ns.add_argument("--corpus", type=Path, required=True)
     ns.add_argument("--out", type=Path, required=True)
@@ -92,6 +98,8 @@ def main(argv=None) -> int:
         return 0
     if a.cmd == "news-label":
         return _news_label(a)
+    if a.cmd == "news-teachers":
+        return _news_teachers(a)
     if a.cmd == "news-student":
         return _news_student(a)
     if a.cmd == "news-probe":
@@ -144,6 +152,49 @@ def main(argv=None) -> int:
 
 
 
+def _news_teachers(a) -> int:
+    """probe: which free keys answer, and with which model. label: each teacher that answers labels stories within the
+    time budget (the Opus audit stories first), resumable. grade: every teacher against the Opus audit, and the vote."""
+    from .news import corpus as NC, label as NL, student as SM, teachers as NT
+    if a.mode == "probe":
+        print(json.dumps(NT.probe(), indent=1))
+        return 0
+    a.out.mkdir(parents=True, exist_ok=True)
+    store = None
+    if a.release:
+        from quantdesk.data.warehouse import ReleaseStore
+        c_tag, l_tag = (a.release.split(",") + ["news-labels"])[:2]
+        cs, store = ReleaseStore(c_tag), ReleaseStore(l_tag)
+        cs.pull(a.corpus, [n for n in cs.assets() if n.endswith(".parquet")])
+        want = {"labels_haiku.jsonl", "labels_opus.jsonl", *(f"labels_{p}.jsonl" for p in NT.PROVIDERS)}
+        store.pull(a.out, [n for n in store.assets() if n in want])
+    if a.mode == "grade":
+        _, rep = NT.consensus(a.out)
+        (a.out / "teachers_report.json").write_text(json.dumps(rep, indent=1, default=str))
+        print(json.dumps(rep, indent=1, default=str))
+        if store:
+            store.push(a.out, ["teachers_report.json"])
+        return 0
+    live = {p: v for p, v in NT.probe().items() if v.get("ok")}
+    print("teachers answering:", {p: v["model"] for p, v in live.items()} or "none")
+    if not live:
+        return 1
+    stories = NT.order(NL.select(NC.Corpus(a.corpus).read()), SM.teacher(a.out / "labels_opus.jsonl"))
+    per = a.minutes * 60 / len(live)
+    import concurrent.futures as cf
+    with cf.ThreadPoolExecutor(max_workers=len(live)) as ex:          # the providers' rate limits are separate: they label side by side
+        futs = {ex.submit(NT.label_with, p, v["model"], stories, a.out, a.minutes * 60): p for p, v in live.items()}
+        for f in cf.as_completed(futs):
+            try:
+                print(json.dumps(f.result()))
+            except Exception as e:                                    # noqa: BLE001
+                print(f"{futs[f]}: failed {type(e).__name__}")
+    del per
+    if store:
+        store.push(a.out, [f"labels_{p}.jsonl" for p in live if (a.out / f"labels_{p}.jsonl").exists()])
+    return 0
+
+
 def _news_student(a) -> int:
     """train: fit the student on Haiku's labels, grade it against the Opus audit, save the model and its report.
     label: label every story neither Claude nor the student has labelled yet (free, no API), appended to labels_student.jsonl."""
@@ -155,10 +206,17 @@ def _news_student(a) -> int:
         c_tag, l_tag = (a.release.split(",") + ["news-labels"])[:2]
         cs, store = ReleaseStore(c_tag), ReleaseStore(l_tag)
         cs.pull(a.corpus, [n for n in cs.assets() if n.endswith(".parquet")])
-        want = ["labels_haiku.jsonl", "labels_opus.jsonl", "labels_student.jsonl", "student.joblib", "student_report.json"]
+        want = ["labels_haiku.jsonl", "labels_opus.jsonl", "labels_student.jsonl", "student.joblib", "student_report.json",
+                "labels_groq.jsonl", "labels_nvidia.jsonl", "labels_gemini.jsonl", "labels_ollama.jsonl"]
         store.pull(a.out, [n for n in store.assets() if n in want])
     stories = NL.select(NC.Corpus(a.corpus).read())
     haiku, opus = SM.teacher(a.out / "labels_haiku.jsonl"), SM.teacher(a.out / "labels_opus.jsonl")
+    if a.mode == "train" and any((a.out / f"labels_{p}.jsonl").exists() for p in ("groq", "nvidia", "gemini", "ollama")):
+        from .news import teachers as NT
+        voted, trep = NT.consensus(a.out)                             # every teacher, weighted by its grade against Opus
+        if len(voted):
+            print(f"training on the teachers' vote: {len(voted)} stories, {int((voted['teachers'] > 1).sum())} with two or more teachers")
+            haiku = voted
     if a.mode == "train":
         if len(haiku) < 1000:
             print(f"only {len(haiku)} teacher labels: nothing to learn from yet")
