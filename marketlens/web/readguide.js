@@ -50,10 +50,10 @@
       "One contract only (the near month), and the read is against the last close; it says what positions did, not what they will do next."],
     // ---------------- event library ----------------
     [/^The latest news, and what that kind of news has done/, "Recent stories that matter, each labelled by kind, with what happened after the same kind of news on the same instrument since 2019.",
-      "Big moves after: how often a move of more than 1.5 typical days followed (about 13% happen by chance). 'Moves it' marks a kind of news that clearly does. IV after: the usual change in implied volatility, results days usually crush it.",
+      "Big moves after: how often a move of more than 1.5 typical days followed (about 13% happen by chance). 'Moves it' marks a kind of news that clearly does, after the luck check. Clean timing: only stories timed outside market hours, where the move followed the news. IV after: the usual change in implied volatility, results days usually crush it.",
       "It is the record of similar news, not a forecast for this story; the kind of story is read by a model and can be wrong."],
     [/^What each kind of news did/, "Every kind of news with enough history, per instrument, and what followed it.",
-      "Compare 'Big moves after' with 13%: well above it means this news moves this instrument. Move vs priced under 1 means options usually over-priced it; IV after negative means the event's uncertainty was sold off once it passed.",
+      "Compare 'Big moves after' with 13%: well above it means this news moves this instrument, and 'moves it' means it stays above after the luck check across every group. For unscheduled news, trust 'Clean timing only' more: there the move came after the news. Move vs priced under 1 means options usually over-priced it; IV after negative means the event's uncertainty was sold off once it passed.",
       "Up after and kept going are what happened, partly hindsight (a headline can be written after the move): not a direction signal."],
     [/^Does the headline tell you the direction/, "How often the direction a story's text points to matched what the instrument then did.",
       "Near 50% means reading headlines for direction is close to a coin flip.", "Partly hindsight for older news; the fair test is news after the models' training."],
