@@ -1,0 +1,74 @@
+# MarketLens news, phase P4c (marketlens/news/deep.py): the deep student. Three small pretrained transformers are
+# fine-tuned side by side on the teachers' labels (the weighted vote of Claude and the free teachers when there is one,
+# else Claude Haiku), each graded on held-out stories and on the Opus audit beside Haiku and the linear student; then
+# the best on the held-out stories becomes the student, but only if it passes the gate (within Haiku's bar on every
+# key field against Opus AND better than the linear student). Until one passes, the linear student keeps labelling.
+#   by hand: Actions > MarketLens news deep student > Run workflow
+# Free: CPU runners, public models (Hugging Face), no API key. Each candidate trains for up to `minutes`.
+name: MarketLens news deep student
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "training minutes per candidate (each runs in its own job)"
+        default: "270"
+      candidates:
+        description: "which candidates (JSON list)"
+        default: '["bge-small", "e5-small", "minilm-l6"]'
+
+permissions:
+  contents: write            # the news-labels release (the models and their reports)
+
+concurrency:
+  group: news-deep
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      matrix:
+        candidate: ${{ fromJSON(inputs.candidates || '["bge-small", "e5-small", "minilm-l6"]') }}
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PYTHONUNBUFFERED: "1"
+      MINUTES: ${{ inputs.minutes || '270' }}
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+          cache: pip
+      # torch from its CPU-only index (no CUDA libraries: a fraction of the size); the linear student's own pins beside it
+      - run: |
+          pip install -r requirements.txt scikit-learn==1.9.1 joblib==1.6.0 threadpoolctl==3.7.0 model2vec==0.11.0
+          pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install transformers==5.18.0
+      - name: Train and grade ${{ matrix.candidate }}
+        run: python -m marketlens news-deep --corpus _news --out _labels --mode train --candidate "${{ matrix.candidate }}" --minutes "$MINUTES" --release news-corpus,news-labels
+
+  select:
+    needs: train
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Choose the best candidate and apply the gate
+        run: python -m marketlens news-deep --corpus _news --out _labels --mode select --release news-corpus,news-labels
