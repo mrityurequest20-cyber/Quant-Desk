@@ -380,7 +380,9 @@ def train_and_grade(stories: pd.DataFrame, labels: pd.DataFrame, opus: pd.DataFr
     cal, test = hold.iloc[:len(hold) // 2], hold.iloc[len(hold) // 2:]
     fit_on = train[~train["id"].isin(audit)]
     m = DeepStudent(base=base).fit(fit_on, labels, budget_s=budget_s, say=say, encoder=encoder, epochs=epochs)
-    rep = {"base": base, "trained": m.trained, "train": int(len(fit_on)), "calibration": int(len(cal)), "test": int(len(test))}
+    if linear is not None and not isinstance(linear, SM.Student):     # a recipe: fit the linear student on exactly the same
+        linear = SM.Student(**linear).fit(fit_on, labels)             # stories, so the comparison is fair
+    rep = {"base": base, "linear_fair": linear is not None, "trained": m.trained, "train": int(len(fit_on)), "calibration": int(len(cal)), "test": int(len(test))}
     rep["fitted"] = m.calibrate(cal, labels)
     frame = lambda labs: pd.DataFrame(labs).set_index("id") if labs else pd.DataFrame()
     rep["test_vs_teacher"] = SM.agreement(frame(m.predict(test)), labels)

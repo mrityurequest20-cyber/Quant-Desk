@@ -106,3 +106,18 @@ def test_select_picks_the_best_held_out_candidate_and_ships_it_only_through_the_
     assert json.loads((tmp_path / "deep_report.json").read_text())["ship"] is False
     from marketlens.__main__ import _deep_if_shipped
     assert _deep_if_shipped(tmp_path) is None                    # none passed the gate: the linear student keeps labelling
+
+
+def test_select_replaces_a_linear_baseline_that_had_seen_the_audit_with_its_clean_grade(tmp_path):
+    from marketlens.__main__ import main
+    key = ("relevant", "event_type", "importance", "channels_f1", "targets_f1")
+    deep, haiku = {k: 0.80 for k in key}, {k: 0.80 for k in key}
+    leaky, clean = {k: 0.85 for k in key}, {k: 0.76 for k in key}          # the deployed linear saw the audit stories
+    old = {"base": "m", "test_vs_teacher": deep, "deep_vs_opus": deep, "haiku_vs_opus": haiku, "linear_vs_opus": leaky}
+    old["gate"] = D.gate(old)
+    assert old["gate"]["ship"] is False
+    (tmp_path / "deep_minilm-l6_report.json").write_text(json.dumps(old))
+    (tmp_path / "student_report.json").write_text(json.dumps({"student_vs_opus": clean}))
+    assert main(["news-deep", "--corpus", str(tmp_path / "c"), "--out", str(tmp_path), "--mode", "select"]) == 0
+    rep = json.loads((tmp_path / "deep_report.json").read_text())
+    assert rep["ship"] is True and rep["gate"]["linear_key_mean"] == 0.76
