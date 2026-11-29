@@ -55,7 +55,7 @@ def test_probe_picks_the_first_offered_model_and_never_shows_the_key(monkeypatch
     for k in ("NVIDIA_KEY", "GEMINI_KEY", "OLLAMA_KEY"):
         monkeypatch.delenv(k, raising=False)
     out = T.probe(FakeSession(["qwen/qwen3-32b", "llama-3.3-70b-versatile"], good))
-    assert out["groq"] == {"ok": True, "model": "llama-3.3-70b-versatile", "status": 200, "models_listed": 2}
+    assert out["groq"]["ok"] and out["groq"]["model"] == "llama-3.3-70b-versatile" and out["groq"]["models_listed"] == 2
     assert out["nvidia"]["ok"] is False and "sk-secret" not in json.dumps(out)
 
 
@@ -109,3 +109,20 @@ def test_with_a_student_the_teachers_label_its_least_sure_stories_first():
             return [{"id": i, "conf": {"s0": 0.9, "s1": 0.2, "s2": 0.6, "s3": 0.4, "s4": 0.95}[i]} for i in df["id"]]
     assert list(T.order(st, opus, student=Stub())["id"]) == ["s5", "s1", "s3", "s2", "s0", "s4"]       # audit first, then least sure
     assert list(T.order(st, opus)["id"])[0] == "s5" and len(T.order(st, opus)) == 6
+
+
+def test_the_probe_ranks_the_models_a_key_offers_and_passes_over_one_that_needs_credits(monkeypatch):
+    monkeypatch.setenv("NVIDIA_KEY", "k")
+    for k in ("GROQ_KEY", "GEMINI_KEY", "OLLAMA_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    listed = ["nvidia/nv-embedqa-e5-v5", "meta/llama-guard-4-12b", "mistralai/mistral-small-24b-instruct", "nvidia/llama-3.3-nemotron-super-49b-v1.5",
+              "deepseek-ai/deepseek-r1"]
+    assert T.candidates_from(listed, ["meta/llama-3.3-70b-instruct"])[:2] == ["nvidia/llama-3.3-nemotron-super-49b-v1.5", "deepseek-ai/deepseek-r1"]
+    class Paywall(FakeSession):
+        def post(self, url, headers=None, json=None, timeout=None):
+            if json.get("model") == "nvidia/llama-3.3-nemotron-super-49b-v1.5":
+                return Resp(402, text="add credits")
+            return super().post(url, headers, json, timeout)
+    out = T.probe(Paywall(listed, good))
+    assert out["nvidia"]["ok"] and out["nvidia"]["model"] == "deepseek-ai/deepseek-r1"
+    assert [t["status"] for t in out["nvidia"]["tried"]] == [402, 200]

@@ -58,8 +58,28 @@ def _post(session, url, k, body, timeout=90):
     return session.post(url, headers={"Authorization": f"Bearer {k}", "Content-Type": "application/json"}, json=body, timeout=timeout)
 
 
-def probe(session=None) -> dict:
-    """Which keys are set and answer, and the model each will use. Prints no key."""
+SKIP = ("embed", "rerank", "guard", "reward", "vision", "-vl", "whisper", "tts", "audio", "image", "safety", "retriev", "parse",
+        "ocr", "clip", "coder", "code", "math", "kosmos", "deplot", "neva", "fuyu", "paligemma", "detector", "translate")
+RANK = ("llama-3.3-70b", "llama-4", "nemotron-super", "nemotron-70b", "deepseek-v3", "deepseek-r1", "qwen3-235b", "qwen3", "gpt-oss-120b",
+        "gpt-oss:120b", "mistral-large", "mixtral-8x22b", "gemma-3-27b", "llama-3.1-70b", "gpt-oss", "qwen2.5-72b", "gemini-2.5-flash",
+        "gemini-2.0-flash", "gemini", "70b", "72b", "49b", "32b", "27b")
+
+
+def candidates_from(listed: list[str], preferred: list[str]) -> list[str]:
+    """The models to try, best first: the preferred ones the key offers, then any other chat model it lists, ranked by
+    family and size (embedding, guard, vision and coding models are left out)."""
+    ids = [m.removeprefix("models/") for m in listed]
+    first = [m for m in preferred if m in ids]
+    chat = [m for m in ids if m not in first and not any(x in m.lower() for x in SKIP)]
+    def rank(m):
+        ml = m.lower()
+        return next((k for k, pat in enumerate(RANK) if pat in ml), len(RANK))
+    return first + sorted(chat, key=rank)
+
+
+def probe(session=None, tries: int = 5) -> dict:
+    """Which keys are set and answer, and the model each will use: the best model the key offers that answers a tiny
+    request (a model that needs paid credits is passed over for the next). Prints no key."""
     import requests
     session = session or requests.Session()
     out = {}
@@ -71,14 +91,17 @@ def probe(session=None) -> dict:
         try:
             r = session.get(spec["base"] + "/models", headers={"Authorization": f"Bearer {k}"}, timeout=30)
             have = [m.get("id", "") for m in (r.json().get("data") or [])] if r.ok else []
-            model = next((m for m in spec["models"] if m in have or ("models/" + m) in have), None) or (spec["models"][0] if not have else None)
-            if model is None:
-                out[p] = {"ok": False, "why": f"none of the preferred models is offered ({len(have)} models listed)"}
-                continue
-            t = _post(session, spec["base"] + "/chat/completions", k, {"model": model, "max_tokens": 5, "messages": [{"role": "user", "content": "Reply OK"}]}, 60)
-            out[p] = {"ok": t.ok, "model": model, "status": t.status_code, "models_listed": len(have)}
-            if not t.ok:
-                out[p]["why"] = (t.text or "")[:160].replace(k, "***")
+            cands = candidates_from(have, spec["models"]) if have else list(spec["models"])
+            tried = []
+            for model in cands[:tries]:
+                t = _post(session, spec["base"] + "/chat/completions", k, {"model": model, "max_tokens": 5, "messages": [{"role": "user", "content": "Reply OK"}]}, 60)
+                tried.append({"model": model, "status": t.status_code})
+                if t.ok:
+                    out[p] = {"ok": True, "model": model, "status": t.status_code, "models_listed": len(have), "tried": tried}
+                    break
+            else:
+                out[p] = {"ok": False, "why": "no listed model answered" if cands else f"none offered ({len(have)} listed)",
+                          "tried": tried, "models_listed": len(have), "listed_sample": sorted(cands)[:40]}
         except Exception as e:                                    # noqa: BLE001 - a provider that cannot be reached is reported, not raised
             out[p] = {"ok": False, "why": f"{type(e).__name__}"}
     return out
