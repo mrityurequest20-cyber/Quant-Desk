@@ -1,0 +1,53 @@
+# MarketLens news, phase P4 (marketlens/news/student.py): the free part that runs by itself after the one-time Claude run.
+#   daily (scheduled): collect the last weeks' headlines and NSE filings into the news corpus (public sources, no key), then
+#                      the student labels every story Claude never saw. No API, no key, no cost.
+#   train (by hand, once the Claude labels are in): fit the student on Haiku's labels and grade it against the Opus audit;
+#                      it labels only after it has passed that grade (student_report.json says how it did).
+# Shares the corpus job's lock, so two jobs never write the news-corpus release at once.
+name: MarketLens news student
+
+on:
+  schedule:
+    - cron: "47 16 * * *"            # 22:17 IST every day, after the close and the evening filings
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "daily (collect + label) or train"
+        default: "daily"
+
+permissions:
+  contents: write            # the news-corpus and news-labels releases
+
+concurrency:
+  group: news-corpus
+  cancel-in-progress: false
+
+jobs:
+  student:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PYTHONUNBUFFERED: "1"
+      MODE: ${{ inputs.mode || 'daily' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+          cache: pip
+      # only scikit-learn, pinned as in requirements-ml.txt: the desk's ML file itself stays uninstalled by every workflow
+      - run: pip install -r requirements.txt scikit-learn==1.9.1 joblib==1.6.0 threadpoolctl==3.7.0
+      - name: Collect the last five weeks of news (recent days are re-read until they are settled)
+        if: env.MODE == 'daily'
+        run: python -m marketlens news-corpus --dest _news --from "$(date -u -d '35 days ago' +%F)" --release news-corpus --budget-min 60
+      - name: Train and grade the student
+        if: env.MODE == 'train'
+        run: python -m marketlens news-student --corpus _news --out _labels --mode train --release news-corpus,news-labels
+      - name: The student labels the new stories
+        if: env.MODE == 'daily'
+        # before the student has been trained and has passed its grade this step says so and the run stays green: the
+        # collection above is still worth having
+        run: python -m marketlens news-student --corpus _news --out _labels --mode label --release news-corpus,news-labels || echo "::notice::no student labels today (see the log above)"
