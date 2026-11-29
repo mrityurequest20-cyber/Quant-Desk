@@ -50,7 +50,8 @@ def test_abnormal_return_priced_move_iv_and_buildup():
     assert out["ret"] == pytest.approx(ret) and out["ar"] == pytest.approx(ar)
     assert out["ar"] == pytest.approx(0.06 + rs.iat[i] - 1.5 * np.log(nifty).diff().iat[i], abs=1e-9)
     assert out["z"] > 3                                                       # six of its ~1% typical moves
-    assert out["vs_priced"] == pytest.approx(abs(ret) / (0.25 / np.sqrt(252)))
+    cal = (S[i] - S[i - 1]).days
+    assert out["vs_priced"] == pytest.approx(abs(ret) / (0.25 * np.sqrt(cal / 365)))   # the IV's own calendar clock
     assert out["d_iv"] == pytest.approx(0.05) and out["oi_chg"] == pytest.approx(0.2)
     assert out["buildup"] == ("long build-up" if ret > 0 else "short build-up")
     assert "drift5" in out
@@ -70,3 +71,16 @@ def test_reactions_one_row_per_story_and_instrument():
                        "targets": [["NIFTY", "RELIANCE", "TCS"], ["NIFTY"]]})
     out = R.reactions(ev, panels, {"NIFTY": "index", "RELIANCE": "stock"})
     assert list(zip(out["id"], out["symbol"])) == [("a", "NIFTY"), ("a", "RELIANCE")]     # TCS has no panel; b is in the future
+
+
+def test_a_weekend_window_is_priced_over_its_three_calendar_days():
+    """Options read on calendar time price Friday-to-Monday as three days: the same 2% move beats the priced move by
+    less after a weekend than after a weekday night."""
+    close = pd.Series(100.0, index=S)
+    fri = next(d for d in S if d.dayofweek == 4 and d > S[80])
+    j = S.get_loc(fri)
+    close.iloc[j + 1:] = 102.0                                                # Monday's +2%
+    p = R.prepare(panel(close, pd.Series(0.20, index=S), pd.Series(1000.0, index=S)), None, is_index=True)
+    wk = R.react(p, None, ist(f"{fri.date()} 18:00"), "exact", is_index=True)
+    assert S[j + 1].dayofweek == 0 and wk["n"] == 1
+    assert wk["vs_priced"] == pytest.approx(np.log(1.02) / (0.20 * np.sqrt(3 / 365)))

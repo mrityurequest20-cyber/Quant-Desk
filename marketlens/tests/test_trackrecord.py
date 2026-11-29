@@ -56,3 +56,11 @@ def test_no_look_ahead_in_the_trailing_percentile():
 def test_overlap_shrinks_the_effective_sample():
     assert abs(TR._share_test(60, 100, 0.5, 21)) < abs(TR._share_test(60, 100, 0.5, 1))
     assert TR._share_test(5, 10, 0.5) is None and TR._verdict(None, 1, 10) == "too few cases"
+
+
+def test_instruments_pooled_on_the_same_dates_count_as_the_dates_not_the_rows():
+    """200 stocks over 100 dates are not 20,000 independent cases: the z of the same share is the 100-date one."""
+    many = TR._share_test(12000, 20000, 0.5, 1)
+    capped = TR._share_test(12000, 20000, 0.5, 1, dates=100)
+    alone = TR._share_test(60, 100, 0.5, 1)
+    assert abs(capped - alone) < 1e-9 and many > 10 * capped

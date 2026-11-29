@@ -83,3 +83,25 @@ def test_what_could_happen_splits_the_day_and_the_next_five_days():
     d = g["day"]
     assert abs(d["big_up"] + d["big_down"] + d["small"] - 1) < 1e-6 and 0 <= d["up"] <= 1
     assert g["next5"]["n"] == 400 and g["next5"]["p20"] <= g["next5"]["med"] <= g["next5"]["p80"]
+
+
+def test_direction_skill_is_judged_against_the_reads_and_the_markets_own_mix_not_one_half():
+    """Mostly bullish reads in a mostly rising market, unrelated to each other, hit about 0.66: against one half that is
+    'significant', against the chance rate s*u + (1-s)*(1-u) it is nothing. And a day's stories count once."""
+    import numpy as np
+    import pandas as pd
+    rng = np.random.default_rng(0)
+    n = 400
+    up_view = pd.Series(rng.random(n) < 0.8)
+    went_up = pd.Series(rng.random(n) < 0.8)
+    d = pd.DataFrame({"ts": pd.date_range("2025-01-01", periods=n, freq="D", tz="UTC")})
+    assert (up_view == went_up).mean() > 0.6
+    assert NI._hit_p(up_view, went_up, d) > 0.05
+    skilled = up_view.copy()                                   # reads that are right 75% of the time do pass
+    flip = rng.random(n) < 0.25
+    skilled[:] = np.where(flip, ~went_up, went_up)
+    assert NI._hit_p(skilled, went_up, d) < 0.01
+    same_day = pd.DataFrame({"ts": [pd.Timestamp("2025-01-01", tz="UTC")] * 40 + list(pd.date_range("2025-02-01", periods=10, freq="D", tz="UTC"))})
+    v, w = pd.Series([True] * 50), pd.Series([True] * 45 + [False] * 5)
+    many = pd.DataFrame({"ts": pd.date_range("2025-01-01", periods=50, freq="D", tz="UTC")})
+    assert NI._hit_p(v, w, same_day) >= NI._hit_p(v, w, many)
