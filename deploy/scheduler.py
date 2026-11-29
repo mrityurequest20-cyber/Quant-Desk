@@ -72,6 +72,17 @@ NEWS_EVERY = dt.timedelta(minutes=8)
 FX_WORKFLOW, FX_MAX_STARTS = "fx-minutes.yml", 3
 FX_WINDOW = (dt.time(4, 5), dt.time(11, 0))
 ACTIVE = {"queued", "in_progress", "waiting", "pending", "requested"}
+# MarketLens's own jobs (marketlens/, docs in each workflow): GitHub's cron for them was best-effort too (29 Nov 2026: the 22:17 student run never fired), so they are started
+# from here. None logs in to a broker or spends money, so a failed start may be tried again (up to `max` a window). Each: (workflow, windows in IST, which days, max starts
+# a window, `-f` inputs, and from when a success counts: the window's start, or "day" for since midnight (the site build, which the warehouse run normally starts)).
+ML_JOBS = (
+    ("marketlens-news-student.yml", ((dt.time(22, 15), dt.time(23, 59)),), "daily", 2, {"mode": "daily"}, "window"),        # collect the day's news, label it
+    ("marketlens-news-teachers.yml", ((dt.time(1, 55), dt.time(5, 30)),), "daily", 2, {"mode": "label"}, "window"),        # the free teachers, overnight
+    ("marketlens-news-deep.yml", ((dt.time(11, 10), dt.time(16, 0)),), "saturday", 1, {}, "window"),                        # the weekly retrain
+    ("marketlens-premarket.yml", ((dt.time(8, 17), dt.time(8, 40)), (dt.time(8, 47), dt.time(9, 5)), (dt.time(9, 7), dt.time(9, 20))),
+     "trading", 1, {}, "window"),                                                                                             # the morning snapshots
+    ("marketlens.yml", ((dt.time(20, 10), dt.time(23, 0)),), "weekdays", 2, {}, "day"),                                       # the site, if the warehouse run did not
+)
 
 
 def _dates_at(text: str, path: tuple[str, ...]) -> set[dt.date]:
@@ -178,6 +189,28 @@ def news_due(now: dt.datetime, runs: list[dict], hols: set[dt.date] | None = Non
     return True, "due"
 
 
+def ml_due(now: dt.datetime, runs: list[dict], windows, days: str, max_starts: int, since: str, hols: set[dt.date]) -> tuple[bool, str]:
+    """(start?, why) for one MarketLens job: inside one of its windows on one of its days, none queued or running, none succeeded since the window opened (or since
+    midnight), and fewer than `max_starts` started since then."""
+    now = now.astimezone(IST)
+    d, t = now.date(), now.time()
+    ok_day = {"daily": True, "weekdays": d.weekday() < 5, "trading": d.weekday() < 5 and d not in hols, "saturday": d.weekday() == 5}.get(days, False)
+    if not ok_day:
+        return False, f"not a {days} day"
+    win = next((w for w in windows if w[0] <= t < w[1]), None)
+    if win is None:
+        return False, "outside its windows " + ", ".join(f"{a:%H:%M}-{b:%H:%M}" for a, b in windows)
+    if any(r.get("status") in ACTIVE for r in runs):
+        return False, "one is already queued or running"
+    start = dt.datetime.combine(d, dt.time(0, 0) if since == "day" else win[0], tzinfo=IST)
+    recent = [r for r in runs if _ist(r["createdAt"]) >= start]
+    if any(r.get("conclusion") == "success" for r in recent):
+        return False, "already done in this window"
+    if len(recent) >= max_starts:
+        return False, f"{len(recent)} started in this window and none succeeded: not starting again (look at the logs)"
+    return True, "due" if not recent else f"the last one failed ({len(recent)} so far): starting again"
+
+
 def next_wake(now: dt.datetime, hols: set[dt.date]) -> dt.datetime:
     """The next trading day's WAKE at or after `now` (IST)."""
     now = now.astimezone(IST)
@@ -269,6 +302,16 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"dispatched {extra}")
         except Exception as e:                                               # noqa: BLE001 - an extra job must never fail the scheduler, whatever goes wrong
             print(f"{extra}: could not be checked or started ({type(e).__name__}); the desk goes on")
+    for wf, windows, days, mx, inputs, since in ML_JOBS:
+        try:                                                                 # MarketLens: nothing here can hold up or fail the desk
+            go, why = ml_due(now, _runs(wf), windows, days, mx, since, hols)
+            print(f"{wf}: {'start' if go else 'wait'}: {why}")
+            if go:
+                subprocess.run(["gh", "workflow", "run", wf, "--ref", "main", *[x for k, v in inputs.items() for x in ("-f", f"{k}={v}")]],
+                               check=True, timeout=120)
+                print(f"dispatched {wf}")
+        except Exception as e:                                               # noqa: BLE001
+            print(f"{wf}: could not be checked or started ({type(e).__name__}); the desk goes on")
     if started:
         return 0
     if argv[:1] == ["--wake"] or WINDOW[0] <= now.time() < WINDOW[1]:

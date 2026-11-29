@@ -5,10 +5,8 @@
 name: MarketLens pre-market
 
 on:
-  schedule:
-    - cron: "47 2 * * 1-5"         # 08:17 IST
-    - cron: "17 3 * * 1-5"         # 08:47 IST
-    - cron: "37 3 * * 1-5"         # 09:07 IST
+  # started by the desk scheduler (deploy/scheduler.py, ML_JOBS), every ten minutes around the clock: GitHub's own cron
+  # was best-effort and sometimes never fired (29 Nov 2026)
   workflow_dispatch:
 
 permissions:
