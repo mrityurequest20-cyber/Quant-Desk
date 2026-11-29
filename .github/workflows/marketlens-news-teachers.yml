@@ -9,8 +9,8 @@
 name: MarketLens news teachers
 
 on:
-  schedule:
-    - cron: "23 20 * * *"            # 01:53 IST every day: overnight, when nothing else runs
+  # started by the desk scheduler (deploy/scheduler.py, ML_JOBS), every ten minutes around the clock: GitHub's own cron
+  # was best-effort and sometimes never fired (29 Nov 2026)
   workflow_dispatch:
     inputs:
       mode:

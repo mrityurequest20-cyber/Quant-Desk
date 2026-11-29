@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import random
 
 import pytest
 
@@ -438,6 +439,8 @@ def test_the_months_tally_inside_one_cycle_counts_the_limit_price_too(cfg, tmp_p
     from quantdesk.paperlink.cli import auto_v2
     ap = auto_v2(cfg, ("NIFTY", "FINNIFTY"), {"NIFTY": 65, "FINNIFTY": 65})                       # the desk's real cost model and calendar
     ap.plan_only, ap.lab = False, A2.Lab(cx_proven())
+    ap.rng = random.Random(1)                                                                    # the desk samples its strategies (lab.draw): seeded, as desk() does,
+                                                                                                 # or an unlucky draw now and then opens nothing and the test fails at random
     ap.brief = {"tails": {"NIFTY": fat_tails(), "FINNIFTY": fat_tails()}}
     ch = A2.V1.chains(snap, ap.und, ap.lots)
     st = ap.state(snap, "NIFTY", ch, OPEN, None)

@@ -7,7 +7,8 @@
 // ntfy topic the watchdog already uses. It never throws into the cron: the desk's alarm clock runs before it and is never
 // held up by it (worker.js).
 //
-// Hours (IST): NSE rules on trading days 09:20-15:30; MCX rules on weekdays 09:05-23:30; the end-of-day ban list once the
+// Hours (IST): NSE rules on trading days 09:20-15:30; MCX rules on weekdays 09:05 to MCX's close (23:30, or 23:55 while the US is
+// off daylight saving: livecore.js mcxCloseHHMM); the end-of-day ban list once the
 // site is rebuilt in the evening, 20:30-23:50 on trading days.
 
 import "./livecore.js";
@@ -20,7 +21,7 @@ let cached = { at: 0, ov: null };
 
 export function windows(nowMs) {
 	const t = ist(nowMs), trading = isTradingDate(t.date), weekday = t.dow >= 1 && t.dow <= 5;
-	return { nse: trading && t.hhmm >= "09:20" && t.hhmm <= "15:30", mcx: weekday && t.hhmm >= "09:05" && t.hhmm <= "23:30",
+	return { nse: trading && t.hhmm >= "09:20" && t.hhmm <= "15:30", mcx: weekday && t.hhmm >= "09:05" && t.hhmm <= globalThis.LiveCore.mcxCloseHHMM(nowMs),
 		eod: trading && t.hhmm >= "20:30" && t.hhmm <= "23:50", day: t.date, hhmm: t.hhmm };
 }
 

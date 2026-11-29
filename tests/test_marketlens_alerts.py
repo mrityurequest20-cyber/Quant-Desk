@@ -64,6 +64,9 @@ out.pushes2 = pushes.length;
 out.night = await runAlerts({ scheduledTime: Date.parse("2026-11-26T02:00:00+05:30") }, env, {}, () => {});
 out.sunday = windows(Date.parse("2026-11-29T11:00:00+05:30"));
 out.mcx_evening = windows(Date.parse("2026-11-26T21:00:00+05:30"));
+out.mcx_late_winter = windows(Date.parse("2026-11-26T23:45:00+05:30"));      // the US is off daylight saving: MCX trades to 23:55
+out.mcx_after_winter = windows(Date.parse("2026-11-26T23:58:00+05:30"));
+out.mcx_late_summer = windows(Date.parse("2026-07-15T23:45:00+05:30"));      // in summer it closes at 23:30
 // the owner turns big_move off: the next day it is not sent
 await book.handle(new Request("https://live/alerts/rules", { method: "PUT", body: JSON.stringify({ rules: [{ id: "big_move", on: false }, { id: "nope" }, { id: "iv_extreme", hi: 7 }] }) }), new URL("https://live/alerts/rules"), NOW);
 const st = await (await book.handle(new Request("https://live/alerts/state"), new URL("https://live/alerts/state"), NOW)).json();
@@ -90,6 +93,7 @@ def test_alerts_are_pushed_once_a_day_in_market_hours_with_the_owners_rules(tmp_
     assert out["pushes2"] == out["pushes1"]                                        # ten minutes later: nothing new
     assert out["night"]["ran"] is False and not out["sunday"]["nse"] and not out["sunday"]["mcx"]
     assert out["mcx_evening"]["mcx"] and not out["mcx_evening"]["nse"]
+    assert out["mcx_late_winter"]["mcx"] and not out["mcx_after_winter"]["mcx"] and not out["mcx_late_summer"]["mcx"]
     assert {r["id"] for r in out["rules"]} == {"big_move", "iv_extreme"} and next(r for r in out["rules"] if r["id"] == "iv_extreme")["hi"] == 1
     assert out["log_n"] == out["pushes1"]
     assert "big_move" not in json.dumps(out["third"]) or out["third"]["sent"] <= 1   # the next day: only the gamma flip again

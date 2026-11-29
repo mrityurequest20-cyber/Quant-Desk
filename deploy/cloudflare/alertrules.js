@@ -121,7 +121,7 @@
       for (const c of MCX) {
         const fq = quotes[c + "-MCX"];
         if (!fq || !(fq.age_s <= MAX_AGE) || !Number.isFinite(fq.chg)) continue;
-        const r = L.readUnderlying(quotes, c, { nowMs, maxAge: MAX_AGE, optMaxAge: OPT_MAX_AGE, futName: c + "-MCX", closeHHMM: "23:30" });
+        const r = L.readUnderlying(quotes, c, { nowMs, maxAge: MAX_AGE, optMaxAge: OPT_MAX_AGE, futName: c + "-MCX", closeHHMM: L.mcxCloseHHMM ? L.mcxCloseHHMM(nowMs) : "23:30" });
         const front = r.expiries.find((e) => e.ok);
         if (!front) continue;
         const chg = fq.chg / 100, day1 = front.atm_iv / Math.sqrt(252);

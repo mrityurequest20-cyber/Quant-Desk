@@ -185,7 +185,7 @@ function renderNav(ov, active) {
   const a = (href, label, tag = "") => `<a href="${href}" class="${active === href ? "on" : ""}">${label}${tag ? `<span class="tag">${tag}</span>` : ""}</a>`;
   $("#nav").innerHTML = `
     <div class="nav-h">Market</div>
-    ${a("#/pulse", "Market pulse")}${a("#/premarket", "Pre-market")}${a("#/news", "News", (() => { const n = (ov.news_top || []).filter((x) => x.heat === "flaring").length; return n ? n + " flaring" : ""; })())}${a("#/screener", "Volatility screener")}${a("#/positioning", "Who holds what")}
+    ${a("#/pulse", "Market pulse")}${a("#/picture", "Market picture")}${a("#/premarket", "Pre-market")}${a("#/news", "News", (() => { const n = (ov.news_top || []).filter((x) => x.heat === "flaring").length; return n ? n + " flaring" : ""; })())}${a("#/screener", "Volatility screener")}${a("#/positioning", "Who holds what")}
     ${a("#/breadth", "Whole F&O market")}${a("#/commodities", "Commodities (MCX)")}${a("#/flows", "FII / DII money")}${a("#/calendar", "Calendar")}${a("#/alerts", "Alerts")}${a("#/compare", "Compare")}${a("#/track", "Track record")}${a("#/health", "Data health")}
     <div class="nav-h">Indices</div>
     ${idx.map((u) => a(`#/sym/${u.slug}`, u.symbol, vp(chgOf(u.symbol), 1) + "%")).join("")}
@@ -220,6 +220,70 @@ function applyMode() {
 }
 
 // ---------------------------------------------------------------- pages: pulse
+// ---------------------------------------------------------------- the market picture: market and news on one page
+const CAL_EVENT = { india_gdp: "growth_data", india_iip: "growth_data", india_cpi: "inflation_data", india_wpi: "inflation_data", rbi: "rbi_policy",
+  us_cpi: "us_global_macro_data", us_jobs: "us_global_macro_data", fomc: "fed_us_rates", budget: "budget_fiscal_tax" };
+async function pagePicture(app, ov) {
+  $("#crumbs").textContent = "Market picture";
+  const [EL, P, N] = await Promise.all([eventLib(), premarketData(), newsData()]);
+  const sc = ov.screener || [], by = Object.fromEntries(sc.map((x) => [x.symbol, x]));
+  const pc = (v, d = 2) => (fin(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(d)}%` : "—");
+  const libBy = {};
+  for (const g of (EL && EL.groups) || []) libBy[g.event_type + "|" + g.symbol] = g;
+  const rec = (et, sym) => libBy[et + "|" + sym] || libBy[et + "|NIFTY"] || null;
+  // 1. the market now
+  const idx = ["NIFTY", "BANKNIFTY"].map((s) => by[s]).filter(Boolean);
+  const vix = ov.vix || {};
+  const reg = P && P.regime ? P.regime : null;
+  const now = [
+    ...idx.map((x) => `<b>${esc(x.symbol)}</b> ${num(x.spot, 0)} (${pc(x.chg)} on the day) · options price about <b>${fin(x.move) ? (x.move * 100).toFixed(1) + "%" : "—"}</b> over ${num(x.move_days || 5)} days · IV ${fin(x.iv30) ? (x.iv30 * 100).toFixed(1) : "—"} (${fin(x.iv_p1y) ? pct(x.iv_p1y, 0) + " of the past year" : "—"})${x.buildup ? ` · futures: ${esc(x.buildup.toLowerCase())}` : ""}`),
+    fin(vix.now) ? `<b>Fear (India VIX)</b> ${num(vix.now, 1)}, ${fin(vix.p1y) ? `higher than ${pct(vix.p1y, 0)} of the past year` : ""}${reg ? ` · regime: <b>${esc(reg.kind)}</b> (${esc(reg.why || "")})` : ""}`  : "",
+    ...((ov.flows && ov.flows.simple) || []).slice(0, 2).map((l) => esc(l)),
+  ].filter(Boolean);
+  // 2. what moved, and the news on it
+  const intel = (window.MLNews && MLNews.state.intel && MLNews.state.intel.cards) || [];
+  const newsOn = (sym) => {
+    const live = intel.filter((c) => (c.on || []).some((o) => o.symbol === sym)).slice(0, 2).map((c) => `<span class="muted">live:</span> ${esc(c.title)} <span class="chip">${esc(evName(c.label.kind))}</span>`);
+    const lib = ((EL && EL.today) || []).filter((r) => r.symbol === sym).slice(0, 2 - live.length).map((r) => `<span class="muted">${esc(r.date)}:</span> ${esc(r.title)} <span class="chip">${esc(evName(r.event_type))}</span>`);
+    return [...live, ...lib];
+  };
+  const movers = sc.filter((x) => fin(x.chg)).sort((a, b) => Math.abs(b.chg) - Math.abs(a.chg)).slice(0, 6);
+  const changeOf = (sym) => ((ov.changes || []).find((c) => c.symbol === sym) || {}).text;
+  // 4. coming up, and what that kind of event did before
+  const today = istToday(), soon = new Date(Date.parse(today) + 8 * 86400e3).toISOString().slice(0, 10);
+  const upcoming = ((ov.calendar && ov.calendar.items) || []).filter((i) => i.type === "macro" && i.date >= today && i.date <= soon).slice(0, 6);
+  // 5. reading the picture: plain rules joining the two halves, no call on direction
+  const reads = [];
+  const nf = by.NIFTY;
+  if (fin(vix.p1y)) reads.push(vix.p1y >= 0.75 ? "Fear is on the high side of the year: options are dear, and the moves they price are bigger than usual." : vix.p1y <= 0.25 ? "Fear is low for the year: options are cheap, and a surprise would find little priced in." : "Fear is in its usual range.");
+  const overpriced = intel.filter((c) => (c.on || []).some((o) => fin(o.beat_priced) && o.beat_priced < 0.4)).length;
+  if (intel.length) reads.push(`${overpriced} of the ${intel.length} event headlines in play are of a kind whose move options usually over-priced: on the record, the news itself has tended to move less than feared.`);
+  const hiEvent = upcoming.map((u) => ({ u, g: rec(CAL_EVENT[u.kind] || "", "NIFTY") })).filter((x) => x.g && x.g.notable);
+  if (hiEvent.length) reads.push(`Coming up: ${hiEvent.map((x) => `${esc(x.u.text)} (${esc(x.u.date)})`).join(", ")}: news of that kind has moved NIFTY big ${hiEvent.map((x) => pct(x.g.big, 0)).join(" / ")} of the time, more than a normal day.`);
+  if (nf && fin(nf.vrp)) reads.push(nf.vrp > 0 ? "NIFTY's options price more movement than it has been making (IV above realised): the sellers' side of the trade is paid for waiting." : "NIFTY has been moving more than its options price (realised above IV): buyers of options have been getting their money's worth.");
+  app.innerHTML = `<div class="page-h"><div><h1>Market picture</h1><div class="sub">The market and the news on one page: where things stand, what moved and the news behind it, the news in play with what that kind of news has done, and what is coming. Close data as of ${esc(ov.asof)}${intel.length ? "; live news cards included" : ""}.</div></div></div>
+    <div class="grid g2">
+    ${card({ title: "The market now", cls: "span2", body: `<ul class="story">${now.map((l) => `<li>${l}</li>`).join("")}</ul>${P && pmFresh(P) && (P.lines || []).length ? `<p class="small muted" style="margin-top:6px">Before the open: ${esc(P.lines[0])}</p>` : ""}` })}
+    ${card({ title: "Reading the picture", cls: "span2", simple: "A few plain readings that join the market and the news. They say how big and how priced, never which way.", body: reads.length ? `<ul class="story">${reads.map((r) => `<li>${r}</li>`).join("")}</ul>` : `<p class="muted">Nothing stands out.</p>` })}
+    ${card({ title: "What moved, and the news on it", cls: "span2", hint: "the biggest moves on the day, each with the news labelled on it",
+      body: `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Instrument</th><th>Move</th><th>Futures</th><th>What changed</th><th>News on it</th></tr></thead><tbody>
+        ${movers.map((x) => { const n = newsOn(x.symbol); return `<tr><td><a href="#/sym/${esc(x.slug || x.symbol)}">${esc(x.symbol)}</a></td><td class="num">${pc(x.chg)}</td><td>${esc(x.buildup || "—")}</td>
+          <td class="small" style="white-space:normal;min-width:180px">${esc(changeOf(x.symbol) || "")}</td><td class="small" style="white-space:normal;min-width:260px">${n.length ? n.join("<br>") : `<span class="muted">no labelled news on it: a move without a story in the feed</span>`}</td></tr>`; }).join("")}</tbody></table></div>` })}
+    ${card({ title: "News in play", cls: "span2", hint: "the live labelled headlines, with what that kind of news has done",
+      body: intel.length ? `<ul class="story">${intel.slice(0, 6).map((c) => { const o = c.on[0] || {}; return `<li><span class="chip">${esc(evName(c.label.kind))}</span> ${esc(c.title)}<div class="small muted">${esc(o.symbol || "")}${o.view === "up" ? " reads positive" : o.view === "down" ? " reads negative" : ""}${fin(o.big) ? ` · big move after ${pct(o.big, 0)} of the time` : ""}${fin(o.beat_priced) ? ` · beat what options priced ${pct(o.beat_priced, 0)}` : ""}${o.next5 && fin(o.next5.up) ? ` · next 5 days up ${pct(o.next5.up, 0)}` : ""}</div></li>`; }).join("")}</ul><div style="margin-top:6px"><a class="small" href="#/news">Every card, with the closest past headlines →</a></div>`
+        : `<p class="muted small">The live cards appear here with your live key during the day (they follow each news digest). ${((ov.news_top || []).filter((x) => x.heat === "flaring").length) ? "Flaring now: " + ov.news_top.filter((x) => x.heat === "flaring").map((x) => `<a href="#/news/${x.id}">${esc(x.name)}</a>`).join(", ") + "." : ""}</p>` })}
+    ${card({ title: "Coming up, and what it did before", cls: "span2", hint: "the next week's scheduled events with the record of that kind of news on NIFTY",
+      body: upcoming.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>When</th><th>Event</th><th>Big move after</th><th>Move vs priced</th><th>IV after</th><th>Cases</th></tr></thead><tbody>
+        ${upcoming.map((u) => { const g = rec(CAL_EVENT[u.kind] || "", "NIFTY"); return `<tr><td>${esc(u.date)} ${esc(u.time || "")}</td><td>${esc(u.text)}</td>
+          <td class="num">${g ? `${pct(g.big, 0)}${g.notable ? ` <span class="chip elevated">moves it</span>` : ""}` : "—"}</td><td class="num">${g && fin(g.vs_priced) ? num(g.vs_priced, 2) + "×" : "—"}</td>
+          <td class="num">${g && fin(g.d_iv) ? `${g.d_iv >= 0 ? "+" : "−"}${Math.abs(g.d_iv * 100).toFixed(1)} pts` : "—"}</td><td class="num">${g ? num(g.n) : "—"}</td></tr>`; }).join("")}</tbody></table></div>`
+        : `<p class="muted">No scheduled macro event in the next week.</p>` })}
+    </div>
+    <p class="muted small" style="margin-top:12px">Records are measured on news since 2019; a record of similar events, not a forecast. Direction is never read off this page.</p>`;
+  if (window.MLNews && !pagePicture.bound) { window.addEventListener("ml-news", () => { if ((location.hash || "").startsWith("#/picture")) route({ soft: true }); }); pagePicture.bound = true; }
+  if (window.MLNews) { MLNews.start(); }
+}
+
 async function pagePulse(app, ov) {
   $("#crumbs").textContent = "Market pulse";
   const m = Object.fromEntries(ov.screener.map((x) => [x.symbol, x]));
@@ -744,9 +808,70 @@ function newsLivePaint(N) {
     el.innerHTML = b && b.today ? `<span class="chip elevated">live: ${b.today} new today</span> <span class="small">${esc(b.latest.title)}</span>` : "";
   });
 }
+// live cards (marketlens/news/live.py via GET /news/intel): each event headline, labelled, with its measured record
+function intelLine(o, I) {
+  const pp = (v) => (fin(v) ? pct(v, 0) : "—");
+  const mv = (v) => (fin(v) ? `${num(v, 1)}%` : "—");
+  const pts = (v) => (fin(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(1)} pts` : "—");
+  if (!o.n) return `<div class="small"><b>${esc(o.symbol)}</b>: <span class="muted">too few past cases of this kind to measure</span></div>`;
+  const parts = [                                        // the four that matter first: how often, how big, how priced, what IV did
+    `big move <b>${pp(o.big)}</b>${fin(I.chance) ? ` <span class="muted">(normal day ${pct(I.chance, 0)})</span>` : ""}${o.notable ? ` <span class="chip elevated">moves it</span>` : ""}`,
+    `typical <b>${mv(o.move_med)}</b>, bad case ${mv(o.move_p80)}`,
+    fin(o.beat_priced) ? (o.beat_priced < 0.4 ? `options usually <b>over-price</b> it (beaten ${pp(o.beat_priced)})` : o.beat_priced > 0.6 ? `options usually <b>under-price</b> it (beaten ${pp(o.beat_priced)})` : `options price it about right (beaten ${pp(o.beat_priced)})`) : null,
+    fin(o.d_iv) ? `IV after ${pts(o.d_iv)}` : null,
+  ].filter(Boolean);
+  const more = [
+    fin(o.d_rr) && Math.abs(o.d_rr) >= 0.002 ? `skew moved ${o.d_rr > 0 ? "toward calls" : "toward puts"} (${pts(o.d_rr)})` : null,
+    o.flows ? `futures: ${esc(o.flows.most)} most often (${pp(o.flows.share)})` : null,
+    fin(o.follow) ? `kept going over the next 5 days ${pp(o.follow)} of the time` : null,
+    o.spill ? `the index moved big too: ${Object.entries(o.spill).map(([k, v]) => `${esc(k)} ${pp(v)}`).join(", ")}` : null,
+    o.clean ? `with clean timing (news first, then the move): ${pp(o.clean.big)} big of ${num(o.clean.n)}` : null,
+  ].filter(Boolean);
+  const d = o.direction;
+  const share = d && fin(d.hit) ? (String(d.lean).startsWith("against") ? 1 - d.hit : d.hit) : null;     // the share that went the stated way
+  const dir = d ? (d.level === "edge" ? `<b>Direction (tested):</b> ${esc(d.what)} went ${esc(d.lean)} ${pp(share)} of the time (n=${num(d.n)})`
+      : `<b>Early sign, not proven:</b> ${esc(d.what)} went ${esc(d.lean)} ${pp(share)} of the time (n=${num(d.n)})`)
+    : "";
+  const read = o.view === "up" ? `<span class="chip" style="color:var(--up,#16a34a)">reads positive</span>` : o.view === "down" ? `<span class="chip" style="color:var(--down,#dc2626)">reads negative</span>` : `<span class="chip muted">no clear read</span>`;
+  const sameWay = String(o.scope || "").includes("read the same way");
+  const like = sameWay ? `${o.view === "up" ? "positive" : "negative"} news of this kind` : "news of this kind";
+  const sg = (v) => (fin(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}%` : "—");
+  const what = [];
+  if (o.day) what.push(`<b>On the day:</b> big rise ${pp(o.day.big_up)} · big fall ${pp(o.day.big_down)} · small move ${pp(o.day.small)}${fin(o.day.up) ? ` · ended up ${pp(o.day.up)}` : ""}`);
+  if (o.next5) what.push(`<b>The next 5 days, from when you read it:</b> up ${pp(o.next5.up)} of the time · typical ${sg(o.next5.med)} (most between ${sg(o.next5.p20)} and ${sg(o.next5.p80)})`);
+  const could = what.length ? `<div style="margin:3px 0 3px 10px;border-left:2px solid var(--line);padding-left:8px"><span class="muted">What happened after ${like} on ${esc(o.symbol)}${o.scope && !o.scope.startsWith("this instrument") ? ` (${esc(o.scope)})` : ""}:</span><div>${what.join("</div><div>")}</div></div>` : "";
+  return `<div class="small" style="margin:4px 0"><b>${esc(o.symbol)}</b> ${read} <span class="muted">(${num(o.n)} past cases${o.scope ? ", " + esc(o.scope) : ""})</span>: ${parts.join(" · ")}
+    ${could}${dir ? `<div>${dir}</div>` : ""}${more.length ? `<details><summary class="muted">more: flows, follow-through, spillover</summary>${more.join(" · ")}</details>` : ""}</div>`;
+}
+function newsIntelPaint() {
+  const slot = $("#newsIntel");
+  if (!slot || !window.MLNews) return;
+  const st = MLNews.state, I = st.intel;
+  if (st.mode === "nokey") { slot.innerHTML = `<p class="muted small">Needs your live key on this device, as the live headlines do.</p>`; return; }
+  if (!I || !(I.cards || []).length) { slot.innerHTML = `<p class="muted small">${I ? "No event among the latest headlines." : "No live cards yet: they follow each run of the news digest during the day."}</p>`; return; }
+  const hm = (ms) => new Date(ms).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" });
+  const age = st.intelAt ? Math.round((Date.now() - st.intelAt) / 60000) : null;
+  const groups = [];                                     // the same kind of news on the same instrument: one card, the newest, the rest listed
+  for (const c of I.cards) {
+    const key = c.label.kind + "|" + (c.on[0] || {}).symbol;
+    const g = groups.find((x) => x.key === key);
+    if (g) g.also.push(c); else groups.push({ key, c, also: [] });
+  }
+  slot.innerHTML = `<p class="simple">${I.cards.length} event headline${I.cards.length === 1 ? "" : "s"} in ${groups.length} group${groups.length === 1 ? "" : "s"}, labelled by the ${I.student === "deep" ? "deep" : "local"} model ${age === null ? "" : age < 1 ? "just now" : age + " min ago"}. For each: what this kind of news has done on that instrument since 2019, measured, and the closest past headlines.</p>
+    ${groups.map(({ c, also }) => `<div style="border-top:1px solid var(--line);padding:8px 0">
+      <div><span class="muted small">${hm(Date.parse(c.ts))}${c.source ? " · " + esc(c.source) : ""}</span> ${c.link ? `<a href="${esc(c.link)}" target="_blank" rel="noopener">${esc(c.title)}</a>` : esc(c.title)}</div>
+      <div style="margin:3px 0"><span class="chip">${esc(evName(c.label.kind))}</span> <span class="chip ${c.label.importance === "critical" || c.label.importance === "high" ? "elevated" : ""}">${esc(c.label.importance)}</span>
+        ${c.label.scheduled ? `<span class="chip">scheduled</span>` : `<span class="chip">unscheduled</span>`}
+        ${c.label.very_sure ? `<span class="chip">very sure</span>` : c.label.sure ? `<span class="chip">sure</span>` : `<span class="chip muted">unsure: read with care</span>`}</div>
+      ${c.on.map((o) => intelLine(o, I)).join("")}
+      ${(c.like || []).length ? `<div class="small muted" style="margin-top:3px">Closest past headlines: ${c.like.map((a) => `${esc(a.d)} “${esc(a.t)}” → ${esc(a.s)} ${fin(a.mv) ? `${a.mv >= 0 ? "+" : "−"}${Math.abs(a.mv).toFixed(1)}%` : "—"}`).join("; ")}</div>` : ""}
+      ${also.length ? `<details class="small" style="margin-top:3px"><summary>${also.length} more headline${also.length === 1 ? "" : "s"} of the same kind</summary><ul class="story">${also.map((x) => `<li><span class="muted">${hm(Date.parse(x.ts))}</span> ${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)}</li>`).join("")}</ul></details>` : ""}
+    </div>`).join("")}
+    <p class="muted small" style="margin-top:6px">Measured on past news since 2019 (abnormal move: the instrument against its usual; big: more than ${num(I.big_z || 1.5, 1)} typical days). A record of similar news, not a forecast for this story. Where no direction line shows, no test found the direction of such news predictable: read it as size and pricing, not up or down. ${I.model && I.model.test && fin(I.model.test.skill) ? `A model that predicts big moves from the label was tested on ${num(I.model.test.n)} stories since 2025: ${I.model.used ? "used" : `not used, it does no better than these records (skill ${pct(I.model.test.skill, 1)})`}.` : ""}</p>`;
+}
 function newsLiveStart(N) {
   if (!window.MLNews) return;
-  if (!newsLiveStart.bound) { window.addEventListener("ml-news", () => { if (S.news) newsLivePaint(S.news); }); newsLiveStart.bound = true; }
+  if (!newsLiveStart.bound) { window.addEventListener("ml-news", () => { if (S.news) newsLivePaint(S.news); newsIntelPaint(); }); newsLiveStart.bound = true; }
   newsLivePaint(N);
   MLNews.start();
   MLNews.poll();                          // a fresh read on arriving at the page, whatever the timer's phase
@@ -761,6 +886,9 @@ async function pageNews(app, ov, id) {
   const sits = N.situations.filter((c) => c.stories > 0 || c.brief), none = N.situations.filter((c) => !(c.stories > 0 || c.brief));
   app.innerHTML = `<div class="page-h"><div><h1>News: running situations</h1><div class="sub">Each situation's history as dated flare-ups, what markets did after them, and how active it is now. Measured from ${num(N.stories)} stories, as of ${N.asof}. Analysis written by Claude is marked as such.</div></div></div>
     <div class="grid g2">${card({ title: "Live headlines", hint: "the desk's news digest, checked every 30 seconds", cls: "span2", body: `<div id="newsLive"><div class="muted small">Loading…</div></div>` })}
+    ${card({ title: "Live: what this news usually does", hint: "each event headline labelled within minutes, with its measured record", cls: "span2",
+      simple: "Every few minutes, each new headline that is real news is labelled by the local model (what kind, which instruments) and shown with what the same kind of news did on that instrument before: how often a big move followed, how big, whether options priced it right, what IV did, and the closest past headlines.",
+      body: `<div id="newsIntel"><div class="muted small">Loading…</div></div>` })}
     ${EL && (EL.today || []).length ? card({ title: "The latest news, and what that kind of news has done", cls: "span2", hint: `labelled stories, ${esc(EL.today[0].date)} back · each with its measured record`,
       simple: "Each recent story that matters, labelled by kind (results, RBI, conflict…), with what happened after the same kind of news on the same instrument since 2019: how often a big move followed, and what IV did.",
       body: `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Story</th><th>Kind</th><th>On</th><th>Big moves after</th><th>Clean timing</th><th>IV after</th><th>Events</th></tr></thead><tbody>
@@ -832,7 +960,11 @@ function pageSituation(app, N, id) {
 }
 // ---------------------------------------------------------------- the event library (news/eventlib.py)
 async function eventLib() { try { return await getJSON("data/eventlib.json"); } catch (e) { return null; } }
-const EV_NAMES = { results_beat: "Results: read as a beat", results_miss: "Results: read as a miss" };
+const EV_NAMES = { results_beat: "Results: read as a beat", results_miss: "Results: read as a miss", rbi_policy: "RBI policy",
+  rbi_regulation_liquidity: "RBI regulation and liquidity", sebi_market_rules: "SEBI market rules", fed_us_rates: "Fed and US rates",
+  us_global_macro_data: "US and global data", budget_fiscal_tax: "Budget, fiscal and tax", stake_sale_block_deal: "Stake sale or block deal",
+  merger_acquisition: "Merger or acquisition", geopolitics_conflict: "Geopolitics and conflict", crude_energy: "Crude and energy",
+  ipo_listing: "IPO or listing", gold_metals: "Gold and metals" };
 const evTiming = (g) => g.scheduled ? `<span class="muted small">scheduled</span>`
   : `<span class="muted small" title="Most stories of this kind carry only a date, and some are written because of the move: cause and effect can run backwards">unscheduled: may be reported because of the move</span>`;
 const evClean = (c) => c ? `${pct(c.big, 0)} <span class="muted small">of ${num(c.n)}</span>${c.notable ? ` <span class="chip elevated">moves it</span>` : ""}` : `<span class="muted small">too few</span>`;
@@ -1641,6 +1773,7 @@ async function route(opts = {}) {
     else if (parts[0] === "calendar") await pageCalendar(app, ov);
     else if (parts[0] === "news") await pageNews(app, ov, parts[1]);
     else if (parts[0] === "premarket") await pagePremarket(app, ov);
+    else if (parts[0] === "picture") await pagePicture(app, ov);
     else if (parts[0] === "track") await pageTrack(app, ov);
     else if (parts[0] === "method") await pageMethod(app, ov);
     else await pagePulse(app, ov);

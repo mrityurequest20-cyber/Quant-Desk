@@ -245,3 +245,45 @@ def test_main_at_0530_dispatches_the_brief_and_the_paper_runner(monkeypatch):
     sch.main([])
     started = [c[3] for c in calls if c[:3] == ["gh", "workflow", "run"]]
     assert "premarket.yml" in started and "record.yml" not in started
+
+
+def ml(wf):
+    return next(j for j in sch.ML_JOBS if j[0] == wf)
+
+
+def ml_due(now, runs, wf):
+    _, windows, days, mx, _, since = ml(wf)
+    return sch.ml_due(at(now), runs, windows, days, mx, since, HOLS)
+
+
+def test_marketlens_jobs_start_once_in_their_window_and_retry_a_failure():
+    wf = "marketlens-news-student.yml"
+    assert ml_due("2026-11-29 22:20", [], wf)[0]                                                  # Sunday night too: news never stops
+    assert not ml_due("2026-11-29 21:00", [], wf)[0]                                              # before its window
+    assert not ml_due("2026-11-29 22:30", [run("2026-11-29 22:20", "in_progress", None)], wf)[0]  # one running
+    assert not ml_due("2026-11-29 22:40", [run("2026-11-29 22:20")], wf)[0]                       # done for tonight
+    assert ml_due("2026-11-29 22:40", [run("2026-11-29 22:20", conclusion="failure")], wf)[0]     # a failure is tried again
+    two = [run("2026-11-29 22:20", conclusion="failure"), run("2026-11-29 22:30", conclusion="failure")]
+    assert not ml_due("2026-11-29 22:50", two, wf)[0]                                             # but not forever
+    assert ml_due("2026-11-30 22:20", [run("2026-11-29 22:20")], wf)[0]                           # yesterday's success is yesterday's
+
+
+def test_marketlens_teachers_pass_label_mode_and_the_retrain_is_saturdays_only():
+    assert ml("marketlens-news-teachers.yml")[4] == {"mode": "label"}                             # a bare dispatch would only probe
+    assert ml_due("2026-12-05 11:30", [], "marketlens-news-deep.yml")[0]                          # Saturday
+    assert not ml_due("2026-12-04 11:30", [], "marketlens-news-deep.yml")[0]                      # Friday
+
+
+def test_marketlens_premarket_runs_each_morning_slot_on_trading_days_only():
+    wf = "marketlens-premarket.yml"
+    assert ml_due("2026-11-30 08:20", [], wf)[0]
+    assert ml_due("2026-11-30 08:50", [run("2026-11-30 08:20")], wf)[0]                           # the 08:17 success does not cover 08:47
+    assert not ml_due("2026-11-30 08:50", [run("2026-11-30 08:48")], wf)[0]
+    assert not ml_due("2026-11-29 08:20", [], wf)[0]                                              # Sunday
+    assert not ml_due("2026-11-30 08:42", [], wf)[0]                                              # between slots
+
+
+def test_the_site_build_is_a_fallback_only_if_today_has_none():
+    wf = "marketlens.yml"
+    assert not ml_due("2026-11-30 20:15", [run("2026-11-30 18:40")], wf)[0]                       # the warehouse run already built it
+    assert ml_due("2026-11-30 20:15", [run("2026-11-29 20:15")], wf)[0]

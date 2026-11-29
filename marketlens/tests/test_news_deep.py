@@ -103,6 +103,10 @@ def test_select_picks_the_best_held_out_candidate_and_ships_it_only_through_the_
     for f in tmp_path.glob("deep_*_report.json"):
         f.write_text(json.dumps(json.loads(f.read_text()) | {"gate": {"ship": False}}))
     assert main(["news-deep", "--corpus", str(tmp_path / "c"), "--out", str(tmp_path), "--mode", "select"]) == 0
+    kept = json.loads((tmp_path / "deep_report.json").read_text())
+    assert kept["ship"] is True and kept["last_challenge"]["result"] == "the champion stays"   # a failed retrain keeps the champion
+    (tmp_path / "deep_report.json").unlink()                     # with no champion yet, nothing that failed the gate ships
+    assert main(["news-deep", "--corpus", str(tmp_path / "c"), "--out", str(tmp_path), "--mode", "select"]) == 0
     assert json.loads((tmp_path / "deep_report.json").read_text())["ship"] is False
     from marketlens.__main__ import _deep_if_shipped
     assert _deep_if_shipped(tmp_path) is None                    # none passed the gate: the linear student keeps labelling
@@ -121,3 +125,44 @@ def test_select_replaces_a_linear_baseline_that_had_seen_the_audit_with_its_clea
     assert main(["news-deep", "--corpus", str(tmp_path / "c"), "--out", str(tmp_path), "--mode", "select"]) == 0
     rep = json.loads((tmp_path / "deep_report.json").read_text())
     assert rep["ship"] is True and rep["gate"]["linear_key_mean"] == 0.76
+
+
+def test_the_hybrid_takes_a_field_from_the_linear_student_only_where_it_reads_it_clearly_better(tiny, tmp_path):
+    from marketlens.news import student as SM
+    st, lab = corpus()
+    train, cal = st.iloc[:400], st.iloc[400:]
+    m = D.DeepStudent(base=tiny, max_len=48).fit(train, lab, budget_s=300, epochs=1, batch=16, lr=1e-4, head_lr=1e-3, say=lambda *a: None)
+    m.calibrate(cal, lab)
+    lin = SM.Student(chars=True).fit(train, lab)                    # the linear student learns this toy data perfectly
+    rep = m.attach_linear(lin, cal, lab)
+    assert rep["from_linear"] and all(rep["linear"][k] > rep["deep"][k] for k, f in D.DeepStudent.HYBRID_KEYS.items() if f in rep["from_linear"])
+    agr = SM.agreement(pd.DataFrame(m.predict(cal)).set_index("id"), lab)
+    assert agr["event_type"] >= rep["linear"]["event_type"] - 1e-9 or "event_type" not in rep["from_linear"]
+    m.save(tmp_path / "h")
+    again = D.DeepStudent.load(tmp_path / "h")
+    assert again.from_linear == m.from_linear and [o["event_type"] for o in again.predict(cal.iloc[:8])] == [o["event_type"] for o in m.predict(cal.iloc[:8])]
+
+
+def test_a_weekly_challenger_replaces_the_champion_only_by_beating_it(tmp_path):
+    from marketlens.__main__ import main
+    key = ("relevant", "event_type", "importance", "channels_f1", "targets_f1")
+    def report(name, score, trained):
+        return {"base": name, "trained": trained, "linear_fair": True, "test_vs_teacher": {k: score for k in key},
+                "gate": {"ship": True, "deep_key_mean": score}}
+    champion = {"chosen": "e5-small", "base": "e5-small", "trained": {"steps": 1}, "ship": True, "gate": {"ship": True, "deep_key_mean": 0.784}}
+    (tmp_path / "deep_report.json").write_text(json.dumps(champion))
+    (tmp_path / "deep_e5-small_report.json").write_text(json.dumps(report("e5-small", 0.786, {"steps": 2})))   # +0.2: not enough
+    assert main(["news-deep", "--corpus", str(tmp_path / "c"), "--out", str(tmp_path), "--mode", "select"]) == 0
+    kept = json.loads((tmp_path / "deep_report.json").read_text())
+    assert kept["trained"] == {"steps": 1} and kept["last_challenge"]["result"] == "the champion stays"
+    (tmp_path / "deep_e5-small_report.json").write_text(json.dumps(report("e5-small", 0.80, {"steps": 3})))    # +1.6: replaces it
+    assert main(["news-deep", "--corpus", str(tmp_path / "c"), "--out", str(tmp_path), "--mode", "select"]) == 0
+    won = json.loads((tmp_path / "deep_report.json").read_text())
+    assert won["trained"] == {"steps": 3} and won["last_challenge"]["result"] == "the challenger replaces the champion"
+
+
+def test_the_95_line_counts_the_very_sure_labels_and_their_accuracy():
+    pred = pd.DataFrame({"id": ["a", "b", "c", "d"], "event_type": ["results", "results", "other", "results"],
+                         "very_sure": [True, True, False, False]}).set_index("id")
+    opus = pd.DataFrame({"id": ["a", "b", "c", "d"], "event_type": ["results", "broker_call", "other", "results"]}).set_index("id")
+    assert D.coverage(pred, opus) == {"share": 0.5, "event_type": 0.5, "n": 2}

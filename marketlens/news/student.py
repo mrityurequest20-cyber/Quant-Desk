@@ -197,6 +197,8 @@ class Student:
                     o[f] = []
                 continue
             P = m.predict_proba(X)
+            if P.shape[1] == len(names) + 1 and len(names) == 1:        # a single label is fitted as binary: keep its "yes" column
+                P = P[:, 1:]
             for o, p in zip(out, P):
                 hits = [names[j] for j in np.flatnonzero(p >= threshold)]
                 if f == "channels":

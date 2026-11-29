@@ -910,9 +910,19 @@ def eventlib_block(news: Path | None, data: dict, out: Path, say=print) -> None:
                 p = pd.read_parquet(f)
                 p.index = pd.to_datetime(p.index)
                 panels[sym], kinds[sym] = p, d["meta"]["kind"]
-        lib = EL.build(NL.select(NC.Corpus(Path(news)).read()), EL.load_labels(Path(news)), panels, kinds)
+        parts = {}
+        lib = EL.build(NL.select(NC.Corpus(Path(news)).read()), EL.load_labels(Path(news)), panels, kinds, parts=parts)
         (out / "eventlib.json").write_text(json.dumps(clean(lib), separators=(",", ":"), default=str))
         say(f"  event library: {lib.get('events', 0)} events, {len(lib.get('groups', []))} groups")
+        if parts.get("ev") is not None:                            # the intelligence the live labeller reads (news/intel.py)
+            try:
+                from ..news import intel as NI
+                it = NI.build(parts["ev"], parts["rx"], panels, kinds, lib)
+                (out / "news_intel.json").write_text(json.dumps(clean(it), separators=(",", ":"), default=str))
+                say(f"  news intelligence: {len(it['groups'])} groups, {len(it['pool'])} past events; big-move model "
+                    f"{'used' if (it.get('model') or {}).get('use') else 'not used (no skill over the base rate)'}")
+            except Exception as e:                                 # noqa: BLE001
+                say(f"  news intelligence: FAILED {type(e).__name__}: {e}")
     except Exception as e:                          # the news is extra: it never stops the build
         say(f"  event library: FAILED {type(e).__name__}: {e}")
 

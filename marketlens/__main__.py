@@ -58,6 +58,14 @@ def main(argv=None) -> int:
     nd.add_argument("--candidate", default="bge-small", help="train: one of " + ", ".join(["bge-small", "e5-small", "minilm-l6"]))
     nd.add_argument("--minutes", type=float, default=270, help="train: the training time budget")
     nd.add_argument("--release", default="", help="pull the corpus from / push the model and report to these releases: corpus,labels")
+    nv = sub.add_parser("news-live", help="news P6: label the digest run's headlines and send each event's card to the relay")
+    nv.add_argument("--digest", type=Path, default=None, help="the digest run's archive.json (id, ts, title, link, source)")
+    nv.add_argument("--intel", type=Path, default=None, help="news_intel.json from the site build")
+    nv.add_argument("--out", type=Path, required=True, help="a folder for the student and live_news.json")
+    nv.add_argument("--release", default="", help="the release holding the student (news-labels)")
+    nv.add_argument("--nse", action="store_true", help="also read today's NSE corporate filings for the universe's stocks")
+    nv.add_argument("--send", action="store_true", help="only POST the cards already built in --out (live_news.json) to the relay "
+                    "(LIVE_URL, LIVE_INGEST_TOKEN); nothing is labelled and no headline text is parsed in this step")
     sub.add_parser("news-probe", help="news P0: which news sources answer from here, how far back, and whether the Anthropic key works")
     pm = sub.add_parser("premarket", help="the morning snapshot: GIFT NIFTY and the overnight cues, through the nightly model")
     pm.add_argument("--site", type=Path, required=True, help="the published site folder (its data/premarket_model.json is read, data/premarket.json written)")
@@ -111,6 +119,8 @@ def main(argv=None) -> int:
         return _news_student(a)
     if a.cmd == "news-deep":
         return _news_deep(a)
+    if a.cmd == "news-live":
+        return _news_live(a)
     if a.cmd == "news-probe":
         from .news.probe import main as news_probe_main
         return news_probe_main()
@@ -279,6 +289,66 @@ def _news_student(a) -> int:
     return 0
 
 
+def _news_live(a) -> int:
+    """The live labeller (news/live.py): the student (deep if it has passed its gate, else linear if it has) labels
+    the digest run's headlines; each event gets its card from the nightly intelligence; the cards go to the relay."""
+    import os
+    from .news import live as NV, student as SM
+    a.out.mkdir(parents=True, exist_ok=True)
+    if a.send:
+        url, token = (os.environ.get("LIVE_URL") or "").strip(), (os.environ.get("LIVE_INGEST_TOKEN") or "").strip()
+        f = a.out / "live_news.json"
+        if not (url and token) or not f.exists():
+            print("news-live --send needs LIVE_URL, LIVE_INGEST_TOKEN and the cards (live_news.json) built by an earlier step")
+            return 1
+        try:
+            out = json.loads(f.read_text())
+            if not (isinstance(out, dict) and out.get("v") == 1 and isinstance(out.get("cards"), list) and len(out["cards"]) <= NV.MAX_CARDS):
+                raise ValueError("not the cards file")
+            ans = NV.push(out, url, token)
+        except (RuntimeError, ValueError) as e:
+            print(f"news-live: {e}")
+            return 1
+        print(f"news-live: sent to the relay ({ans.get('n', '?')} cards held)")
+        return 0
+    if a.digest is None:
+        print("news-live needs --digest (or --send)")
+        return 1
+    if a.release:
+        from quantdesk.data.warehouse import ReleaseStore
+        store = ReleaseStore(a.release)
+        have = set(store.assets())
+        store.pull(a.out, [n for n in ("student_deep.tar.gz", "deep_report.json", "student.joblib", "student_report.json") if n in have])
+    stories = NV.stories_from_digest(a.digest)
+    if a.nse:                                                         # the exchange's own filings, with exact times
+        import datetime as _dt
+        import pandas as pd
+        from quantdesk.data import nse as N
+        kinds = NV.kinds_of_universe()
+        f = NV.stories_from_nse(N.NSE(), _dt.datetime.now(_dt.timezone.utc), {s for s, k in kinds.items() if k == "stock"})
+        print(f"news-live: {len(f)} NSE filings for the universe's stocks")
+        if len(f):
+            stories = pd.concat([stories, f[stories.columns]], ignore_index=True).drop_duplicates("id")
+    intel = json.loads(a.intel.read_text()) if a.intel and a.intel.exists() else {}
+    if not len(stories):
+        print("news-live: the digest has no headlines")
+        return 0
+    model = _deep_if_shipped(a.out)
+    who = "deep"
+    if model is None:
+        rep = json.loads((a.out / "student_report.json").read_text()) if (a.out / "student_report.json").exists() else {}
+        if not (a.out / "student.joblib").exists() or not rep.get("gate", {}).get("ship"):
+            print("news-live: no student has passed its gate: nothing to label with")
+            return 1
+        model, who = SM.Student.load(a.out / "student.joblib"), "linear"
+    labels = model.predict(stories)
+    out = NV.cards(labels, stories, intel, NV.kinds_of_universe())
+    out["student"] = who
+    (a.out / "live_news.json").write_text(json.dumps(out, ensure_ascii=False, default=str))
+    print(f"news-live: {len(stories)} headlines labelled by the {who} student; {len(out['cards'])} event cards")
+    return 0
+
+
 def _deep_if_shipped(folder: Path):
     """The deep student, if it passed its gate (deep_report.json) and torch is installed here; else None."""
     rep_p, tar = folder / "deep_report.json", folder / "student_deep.tar.gz"
@@ -318,6 +388,8 @@ def _news_deep(a) -> int:
             want = {n for n in names if n.startswith("deep_") and n.endswith(".json")} | {"student_report.json"}
         store.pull(a.out, [n for n in names if n in want])
     if a.mode == "select":
+        prev_p = a.out / "deep_report.json"                           # the champion now labelling, if there is one
+        prev = json.loads(prev_p.read_text()) if prev_p.exists() else None
         reps = {}
         clean = json.loads((a.out / "student_report.json").read_text()).get("student_vs_opus") if (a.out / "student_report.json").exists() else None
         for f in sorted(a.out.glob("deep_*_report.json")):
@@ -340,13 +412,33 @@ def _news_deep(a) -> int:
         if not reps[best].get("gate", {}).get("ship") and passed:     # the best did not pass: the best of those that did
             best, why = max(passed, key=score.get), "best on the held-out stories of those that passed the gate"
         g = reps[best].get("gate", {})
-        out = {"chosen": best, "why": why, "base": reps[best].get("base"), "ship": bool(g.get("ship")), "gate": g,
+        out = {"chosen": best, "why": why, "base": reps[best].get("base"), "trained": reps[best].get("trained"), "ship": bool(g.get("ship")), "gate": g,
+               "coverage_95": reps[best].get("coverage_95"),
                "candidates": {k: {"test_key_mean": round(v, 4), "opus_key_mean": reps[k].get("gate", {}).get("deep_key_mean"),
+                                  "coverage_95": reps[k].get("coverage_95"),
                                   "ship": reps[k].get("gate", {}).get("ship"), "trained": reps[k].get("trained")} for k, v in score.items()}}
+        champ = prev if prev and prev.get("ship") else None
+        same = bool(champ) and champ.get("base") == out["base"] and champ.get("trained") == out["trained"]
+        if champ and not same:                                        # a challenger must beat the champion on the same audit
+            c_s, n_s = champ.get("gate", {}).get("deep_key_mean", 0.0), g.get("deep_key_mean", 0.0)
+            challenge = {"challenger": best, "challenger_key_mean": n_s, "champion": champ.get("chosen"), "champion_key_mean": c_s,
+                         "margin": ND.CHAMPION_MARGIN}
+            if not (out["ship"] and n_s >= c_s + ND.CHAMPION_MARGIN):
+                challenge["result"] = "the champion stays"
+                out = {**champ, "last_challenge": challenge}
+                print(json.dumps(out, indent=1))
+                prev_p.write_text(json.dumps(out, indent=1))
+                if store:
+                    store.push(a.out, ["deep_report.json"])
+                return 0
+            out["last_challenge"] = {**challenge, "result": "the challenger replaces the champion"}
+        cv = out.get("coverage_95") or {}
+        if cv.get("share") is not None:                                  # the one line to read each week
+            print(f"95% line: very sure on {cv['share']:.0%} of the audit stories, right {cv['event_type']:.1%} of the time there")
         print(json.dumps(out, indent=1))
         (a.out / "deep_report.json").write_text(json.dumps(out, indent=1))
         files = ["deep_report.json"]
-        if out["ship"] and store:
+        if out["ship"] and not same and store:
             store.pull(a.out, [f"deep_{best}.tar.gz"])
             import shutil
             shutil.copy(a.out / f"deep_{best}.tar.gz", a.out / "student_deep.tar.gz")
