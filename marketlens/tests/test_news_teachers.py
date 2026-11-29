@@ -99,3 +99,13 @@ def test_consensus_grades_every_teacher_but_never_votes_with_opus(tmp_path):
         (tmp_path / f"labels_{name}.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
     voted, rep = T.consensus(tmp_path)
     assert set(rep["teachers"]) == {"haiku", "groq"} and len(voted) == 250 and int(voted["teachers"].max()) == 2
+
+
+def test_with_a_student_the_teachers_label_its_least_sure_stories_first():
+    st = stories(6)
+    opus = pd.DataFrame([{"id": "s5", "event_type": "results"}]).set_index("id")
+    class Stub:
+        def predict(self, df):
+            return [{"id": i, "conf": {"s0": 0.9, "s1": 0.2, "s2": 0.6, "s3": 0.4, "s4": 0.95}[i]} for i in df["id"]]
+    assert list(T.order(st, opus, student=Stub())["id"]) == ["s5", "s1", "s3", "s2", "s0", "s4"]       # audit first, then least sure
+    assert list(T.order(st, opus)["id"])[0] == "s5" and len(T.order(st, opus)) == 6

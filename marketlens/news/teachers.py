@@ -167,12 +167,19 @@ def label_with(provider: str, model: str, stories: pd.DataFrame, out: Path, budg
     return {"provider": provider, "model": model, "new": n_ok, "total": len(done) + n_ok, "requests": n_req, "failed": n_bad}
 
 
-def order(stories: pd.DataFrame, opus: pd.DataFrame, seed: int = 11) -> pd.DataFrame:
-    """What the free teachers label first: every Opus audit story (so each teacher can be graded), then a shuffled
-    sample of the rest, so each run adds second opinions across all years and sources."""
+def order(stories: pd.DataFrame, opus: pd.DataFrame, seed: int = 11, student=None) -> pd.DataFrame:
+    """What the free teachers label first: every Opus audit story (so each teacher can be graded); then, if a trained
+    student is given, the stories it is least sure of (a second opinion teaches it most where it is weakest); else a
+    shuffled sample of the rest, so each run adds second opinions across all years and sources."""
     a = stories[stories["id"].isin(set(opus.index))]
-    b = stories[~stories["id"].isin(set(opus.index))].sample(frac=1.0, random_state=seed)
-    return pd.concat([a, b], ignore_index=True)
+    rest = stories[~stories["id"].isin(set(opus.index))].sample(frac=1.0, random_state=seed)
+    if student is not None and len(rest):
+        try:
+            conf = pd.Series({p["id"]: p.get("conf", 1.0) for p in student.predict(rest)})
+            rest = rest.assign(_c=rest["id"].map(conf).fillna(1.0)).sort_values("_c", kind="stable").drop(columns="_c")
+        except Exception:                                         # noqa: BLE001 - no usable student: the shuffled order stands
+            pass
+    return pd.concat([a, rest], ignore_index=True)
 
 
 # ---- the vote ----------------------------------------------------------------------------------------------------

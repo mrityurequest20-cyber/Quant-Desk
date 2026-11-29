@@ -47,6 +47,7 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - run: pip install -r requirements.txt
+      # the student (scikit-learn, model2vec) picks which stories the teachers label: its least sure first
+      - run: pip install -r requirements.txt scikit-learn==1.9.1 joblib==1.6.0 threadpoolctl==3.7.0 model2vec==0.11.0
       - name: Teachers
         run: python -m marketlens news-teachers --corpus _news --out _labels --mode "$MODE" --minutes "$MINUTES" --release news-corpus,news-labels
