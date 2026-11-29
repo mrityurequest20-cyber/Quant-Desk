@@ -63,7 +63,7 @@ jobs:
         run: |
           git fetch --depth 1 origin marketlens-site
           git show FETCH_HEAD:data/news_intel.json > _intel.json || echo '{}' > _intel.json
-      - name: Label and build the cards (no secret here: this step reads third-party headline text)
+      - name: "Label and build the cards (no secret here: this step reads third-party headline text)"
         run: python -m marketlens news-live --digest _digest/archive.json --intel _intel.json --out _live --release news-labels
       - name: Send the cards
         env:
