@@ -3,11 +3,15 @@
 # else Claude Haiku), each graded on held-out stories and on the Opus audit beside Haiku and the linear student; then
 # the best on the held-out stories becomes the student, but only if it passes the gate (within Haiku's bar on every
 # key field against Opus AND better than the linear student). Until one passes, the linear student keeps labelling.
-#   by hand: Actions > MarketLens news deep student > Run workflow
+#   weekly (Saturday), or by hand: Actions > MarketLens news deep student > Run workflow
+# A retrained candidate replaces the student labelling only if it beats it on the Opus audit by CHAMPION_MARGIN.
 # Free: CPU runners, public models (Hugging Face), no API key. Each candidate trains for up to `minutes`.
 name: MarketLens news deep student
 
 on:
+  schedule:
+    - cron: "41 5 * * 6"             # Saturday 11:11 IST, weekly: retrain on the week's new teacher labels; the champion
+                                     # is replaced only by a candidate that beats it (CHAMPION_MARGIN) through the gate
   workflow_dispatch:
     inputs:
       minutes:

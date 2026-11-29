@@ -44,6 +44,7 @@ MAX_LEN = 96                      # tokens: the median story is 30, the 99th per
 SURE_ACCURACY = 0.85              # a label is "sure" where the event type is right this often (the linear student at 0.6)
 BINARY = ["relevant", "market_report", "scheduled"]
 VIEWS = ["up", "down", "unclear"]
+CHAMPION_MARGIN = 0.005           # a retrained student replaces the one labelling only if it beats it by this much (key fields vs Opus)
 FIELD_WEIGHT = {"event_type": 2.0, "importance": 1.5, "relevant": 1.0, "targets": 1.5, "view": 1.0, "channels": 1.0}
 
 
@@ -75,6 +76,7 @@ class DeepStudent:
         self.thr = {"targets": 0.5, "targets_named": 0.5, "channels": 0.5}
         self.sure_at = 0.6
         self.tok = self.net = None
+        self.linear, self.from_linear = None, []                   # the hybrid: fields the linear student reads better
 
     # ---- the network ----
     def _build(self, encoder=None):
@@ -300,7 +302,39 @@ class DeepStudent:
             self.thr["channels"] = float(round(max(np.arange(0.15, 0.86, 0.05), key=f1c), 2))
         return {"temperature": dict(self.temp), "thresholds": dict(self.thr), "sure_at": self.sure_at}
 
+    HYBRID_KEYS = {**{f: f for f in SM.SINGLE}, "targets_f1": "targets", "channels_f1": "channels"}
+    HYBRID_MARGIN = 0.005
+
+    def attach_linear(self, linear, stories: pd.DataFrame, labels: pd.DataFrame) -> dict:
+        """The hybrid: for each field, the student that reads it better on these (calibration) stories, by more than a
+        hair; the deep student keeps a field unless the linear one is clearly better there. Returns both scores."""
+        ids = [i for i in stories["id"] if i in labels.index]
+        st = stories.drop_duplicates("id").set_index("id").loc[ids].reset_index()
+        frame = lambda labs: pd.DataFrame(labs).set_index("id") if labs else pd.DataFrame()
+        self.linear, self.from_linear = None, []
+        d = SM.agreement(frame(self.predict(st)), labels)
+        li = SM.agreement(frame(linear.predict(st)), labels)
+        self.from_linear = [out for k, out in self.HYBRID_KEYS.items() if k in d and k in li and li[k] > d[k] + self.HYBRID_MARGIN]
+        self.linear = linear if self.from_linear else None
+        return {"deep": {k: round(d.get(k, 0), 4) for k in self.HYBRID_KEYS}, "linear": {k: round(li.get(k, 0), 4) for k in self.HYBRID_KEYS},
+                "from_linear": list(self.from_linear)}
+
     def predict(self, stories: pd.DataFrame) -> list[dict]:
+        out = self._predict_deep(stories)
+        if self.linear is None or not self.from_linear or not out:
+            return out
+        lin = {o["id"]: o for o in self.linear.predict(stories.reset_index(drop=True))}
+        for o in out:
+            l = lin.get(o["id"])
+            if not l:
+                continue
+            for f in self.from_linear:
+                o[f] = l.get(f, o.get(f))
+            if "event_type" in self.from_linear and "conf" in l:   # the confidence goes with the reader of the event type
+                o["conf"], o["sure"] = l["conf"], bool(l["conf"] >= SM.SURE)
+        return out
+
+    def _predict_deep(self, stories: pd.DataFrame) -> list[dict]:
         if not len(stories):
             return []
         stories = stories.reset_index(drop=True)
@@ -342,8 +376,11 @@ class DeepStudent:
         self.tok.save_pretrained(folder / "encoder")
         torch.save({k: v for k, v in self.net.state_dict().items() if not k.startswith("enc.")}, folder / "heads.pt")
         meta = {"base": self.base, "max_len": self.max_len, "classes": self.classes, "symbols": self.symbols, "channels": self.channels,
-                "temp": self.temp, "thr": self.thr, "sure_at": self.sure_at, "trained": getattr(self, "trained", {})}
+                "temp": self.temp, "thr": self.thr, "sure_at": self.sure_at, "trained": getattr(self, "trained", {}),
+                "from_linear": list(self.from_linear) if self.linear is not None else []}
         (folder / "meta.json").write_text(json.dumps(meta, indent=1))
+        if self.linear is not None and self.from_linear:
+            self.linear.save(folder / "linear.joblib")
 
     @staticmethod
     def load(folder: Path) -> "DeepStudent":
@@ -358,6 +395,8 @@ class DeepStudent:
         m.net.load_state_dict(torch.load(folder / "heads.pt"), strict=False)
         m.net.eval()
         m.base_name = meta["base"]
+        if meta.get("from_linear") and (folder / "linear.joblib").exists():
+            m.linear, m.from_linear = SM.Student.load(folder / "linear.joblib"), meta["from_linear"]
         return m
 
 
@@ -385,13 +424,17 @@ def train_and_grade(stories: pd.DataFrame, labels: pd.DataFrame, opus: pd.DataFr
     rep = {"base": base, "linear_fair": linear is not None, "trained": m.trained, "train": int(len(fit_on)), "calibration": int(len(cal)), "test": int(len(test))}
     rep["fitted"] = m.calibrate(cal, labels)
     frame = lambda labs: pd.DataFrame(labs).set_index("id") if labs else pd.DataFrame()
+    if linear is not None:                                         # the hybrid's fields are chosen on the calibration half too
+        rep["hybrid"] = m.attach_linear(linear, cal, labels)
     rep["test_vs_teacher"] = SM.agreement(frame(m.predict(test)), labels)
     if linear is not None:
         rep["linear_test_vs_teacher"] = SM.agreement(frame(linear.predict(test)), labels)
     if audit:
         aud = stories[stories["id"].isin(audit)].drop_duplicates("id")
         pa = frame(m.predict(aud))
-        rep["deep_vs_opus"] = SM.agreement(pa, opus)
+        rep["deep_vs_opus"] = SM.agreement(pa, opus)                  # the student as it ships (the hybrid, if any field went linear)
+        if m.linear is not None:
+            rep["pure_deep_vs_opus"] = SM.agreement(frame(m._predict_deep(aud)), opus)
         ref = haiku if haiku is not None else labels                  # the bar: Claude Haiku's own agreement with Opus
         if ref.index.isin(audit).any():
             rep["haiku_vs_opus"] = SM.agreement(ref[ref.index.isin(audit)], opus)

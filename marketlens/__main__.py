@@ -318,6 +318,8 @@ def _news_deep(a) -> int:
             want = {n for n in names if n.startswith("deep_") and n.endswith(".json")} | {"student_report.json"}
         store.pull(a.out, [n for n in names if n in want])
     if a.mode == "select":
+        prev_p = a.out / "deep_report.json"                           # the champion now labelling, if there is one
+        prev = json.loads(prev_p.read_text()) if prev_p.exists() else None
         reps = {}
         clean = json.loads((a.out / "student_report.json").read_text()).get("student_vs_opus") if (a.out / "student_report.json").exists() else None
         for f in sorted(a.out.glob("deep_*_report.json")):
@@ -340,13 +342,28 @@ def _news_deep(a) -> int:
         if not reps[best].get("gate", {}).get("ship") and passed:     # the best did not pass: the best of those that did
             best, why = max(passed, key=score.get), "best on the held-out stories of those that passed the gate"
         g = reps[best].get("gate", {})
-        out = {"chosen": best, "why": why, "base": reps[best].get("base"), "ship": bool(g.get("ship")), "gate": g,
+        out = {"chosen": best, "why": why, "base": reps[best].get("base"), "trained": reps[best].get("trained"), "ship": bool(g.get("ship")), "gate": g,
                "candidates": {k: {"test_key_mean": round(v, 4), "opus_key_mean": reps[k].get("gate", {}).get("deep_key_mean"),
                                   "ship": reps[k].get("gate", {}).get("ship"), "trained": reps[k].get("trained")} for k, v in score.items()}}
+        champ = prev if prev and prev.get("ship") else None
+        same = bool(champ) and champ.get("base") == out["base"] and champ.get("trained") == out["trained"]
+        if champ and not same:                                        # a challenger must beat the champion on the same audit
+            c_s, n_s = champ.get("gate", {}).get("deep_key_mean", 0.0), g.get("deep_key_mean", 0.0)
+            challenge = {"challenger": best, "challenger_key_mean": n_s, "champion": champ.get("chosen"), "champion_key_mean": c_s,
+                         "margin": ND.CHAMPION_MARGIN}
+            if not (out["ship"] and n_s >= c_s + ND.CHAMPION_MARGIN):
+                challenge["result"] = "the champion stays"
+                out = {**champ, "last_challenge": challenge}
+                print(json.dumps(out, indent=1))
+                prev_p.write_text(json.dumps(out, indent=1))
+                if store:
+                    store.push(a.out, ["deep_report.json"])
+                return 0
+            out["last_challenge"] = {**challenge, "result": "the challenger replaces the champion"}
         print(json.dumps(out, indent=1))
         (a.out / "deep_report.json").write_text(json.dumps(out, indent=1))
         files = ["deep_report.json"]
-        if out["ship"] and store:
+        if out["ship"] and not same and store:
             store.pull(a.out, [f"deep_{best}.tar.gz"])
             import shutil
             shutil.copy(a.out / f"deep_{best}.tar.gz", a.out / "student_deep.tar.gz")
