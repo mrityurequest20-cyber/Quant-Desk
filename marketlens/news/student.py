@@ -58,9 +58,60 @@ def _tgts(lab) -> list[str]:
     return sorted({t["symbol"] for t in (lab or []) if isinstance(t, dict) and t.get("symbol")})
 
 
-def _clf():
+ALPHA = 2e-6
+
+
+def _clf(alpha=None):
     from sklearn.linear_model import SGDClassifier
-    return SGDClassifier(loss="log_loss", alpha=2e-6, max_iter=25, tol=1e-4, random_state=0)
+    return SGDClassifier(loss="log_loss", alpha=alpha or ALPHA, max_iter=25, tol=1e-4, random_state=0)
+
+
+EMBED_MODEL = "minishlab/potion-base-8M"        # a small static embedding model (model2vec): meaning, not just words; runs on CPU
+
+
+class Features:
+    """The text as numbers: word and word-pair TF-IDF; optionally character n-grams within words (they read a name, a
+    misspelling or a new compound the word vocabulary has never seen); optionally a sentence embedding (it reads meaning:
+    "RBI holds the repo rate" and "central bank keeps its policy rate unchanged" land close together)."""
+    def __init__(self, chars: bool = False, embed: bool = False, max_words: int = 60000, max_chars: int = 80000):
+        self.chars, self.embed, self.max_words, self.max_chars = chars, embed, max_words, max_chars
+        self._em = None
+
+    def _embed(self, texts):
+        from scipy.sparse import csr_matrix
+        if self._em is None:
+            from model2vec import StaticModel
+            self._em = StaticModel.from_pretrained(EMBED_MODEL)
+        E = self._em.encode([t.split(" __kind_")[0] for t in texts]).astype(np.float32)
+        E /= np.linalg.norm(E, axis=1, keepdims=True) + 1e-9
+        return csr_matrix(E)
+
+    def __getstate__(self):                          # the embedding model is loaded again when needed, not pickled
+        d = dict(self.__dict__)
+        d["_em"] = None
+        return d
+
+    def fit_transform(self, texts):
+        from sklearn.feature_extraction.text import TfidfVectorizer
+        self.w = TfidfVectorizer(ngram_range=(1, 2), min_df=3, max_features=self.max_words, sublinear_tf=True, dtype=np.float32,
+                                 token_pattern=r"(?u)\b\w[\w&'-]*\b")
+        from scipy.sparse import hstack
+        parts = [self.w.fit_transform(texts)]
+        if self.chars:
+            self.c = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), min_df=5, max_features=self.max_chars, sublinear_tf=True, dtype=np.float32)
+            parts.append(self.c.fit_transform(texts))
+        if self.embed:
+            parts.append(self._embed(texts))
+        return parts[0] if len(parts) == 1 else hstack(parts).tocsr()
+
+    def transform(self, texts):
+        from scipy.sparse import hstack
+        parts = [self.w.transform(texts)]
+        if self.chars:
+            parts.append(self.c.transform(texts))
+        if getattr(self, "embed", False):
+            parts.append(self._embed(texts))
+        return parts[0] if len(parts) == 1 else hstack(parts).tocsr()
 
 
 class Constant:
@@ -73,23 +124,22 @@ class Constant:
 
 
 class Student:
-    def __init__(self):
+    def __init__(self, chars: bool = False, alpha: float | None = None, embed: bool = False):
         self.vec, self.heads, self.multi, self.view = None, {}, {}, None
+        self.chars, self.alpha, self.embed = chars, alpha, embed
 
     # ---- training ----
     def fit(self, stories: pd.DataFrame, labels: pd.DataFrame) -> "Student":
-        from sklearn.feature_extraction.text import TfidfVectorizer
         from sklearn.multiclass import OneVsRestClassifier
         from sklearn.preprocessing import MultiLabelBinarizer
         ids = [i for i in stories["id"] if i in labels.index]
         st = stories.set_index("id").loc[ids].reset_index()
         lab = labels.loc[ids]
-        self.vec = TfidfVectorizer(ngram_range=(1, 2), min_df=3, max_features=60000, sublinear_tf=True, dtype=np.float32,
-                                   token_pattern=r"(?u)\b\w[\w&'-]*\b")
+        self.vec = Features(chars=getattr(self, "chars", False), embed=getattr(self, "embed", False))
         X = self.vec.fit_transform(text_of(st))
         for f in SINGLE:
             y = lab[f].astype(str).to_numpy()
-            self.heads[f] = Constant(y[0]) if len(set(y)) < 2 else _clf().fit(X, y)
+            self.heads[f] = Constant(y[0]) if len(set(y)) < 2 else _clf(self.alpha).fit(X, y)
         for f, get in (("channels", _chan), ("targets", _tgts)):
             ys = [get(v) for v in lab[f]]
             counts = pd.Series([x for y in ys for x in y]).value_counts()
@@ -100,7 +150,7 @@ class Student:
             mlb = MultiLabelBinarizer(classes=keep)
             Y = mlb.fit_transform([[x for x in y if x in set(keep)] for y in ys])
             ok = Y.sum(axis=0) > 0
-            self.multi[f] = (OneVsRestClassifier(_clf()).fit(X, Y[:, ok]), [k for k, o in zip(keep, ok) if o])
+            self.multi[f] = (OneVsRestClassifier(_clf(self.alpha)).fit(X, Y[:, ok]), [k for k, o in zip(keep, ok) if o])
         # the view of each target: the text, plus which instrument it is about
         rows, yv = [], []
         for (_, s), tg in zip(st.iterrows(), lab["targets"]):
@@ -109,7 +159,7 @@ class Student:
                     rows.append(s.to_dict() | {"symbol": t["symbol"]}); yv.append(t["view"])
         if rows and len(set(yv)) > 1:
             Xv = self.vec.transform(text_of(pd.DataFrame(rows)))
-            self.view = _clf().fit(Xv, yv)
+            self.view = _clf(self.alpha).fit(Xv, yv)
         self._shrink()
         return self
 
@@ -230,14 +280,33 @@ def train_and_grade(stories: pd.DataFrame, haiku: pd.DataFrame, opus: pd.DataFra
     audit_ids = set(opus.index) if opus is not None and len(opus) else set()
     cut = int(len(st) * (1 - HOLDOUT))
     train, hold = st.iloc[:cut], st.iloc[cut:]
-    m = Student().fit(train[~train["id"].isin(audit_ids)], haiku)
+    fit_on = train[~train["id"].isin(audit_ids)]
+    tried, best = {}, None
+    for name, kw in candidates():
+        try:
+            cand = Student(**kw).fit(fit_on, haiku)
+        except Exception as e:                                    # noqa: BLE001 - a candidate that cannot be built (no embedding model here) is skipped
+            tried[name] = {"skipped": f"{type(e).__name__}: {str(e)[:120]}"}
+            continue
+        h = agreement(pd.DataFrame(cand.predict(hold)).set_index("id"), haiku) if len(hold) else {}
+        score = float(np.mean([h.get(k, 0.0) for k in KEY]))
+        tried[name] = {"holdout_score": round(score, 4)}
+        if best is None or score > best[0]:
+            best = (score, name, kw, cand, h)
+    _, chosen, kw, m, hold_agr = best
     pred = lambda df: pd.DataFrame(m.predict(df)).set_index("id") if len(df) else pd.DataFrame()
-    rep = {"stories": len(st), "train": int((~train["id"].isin(audit_ids)).sum()), "holdout": len(hold),
-           "holdout_vs_haiku": agreement(pred(hold), haiku)}
+    rep = {"stories": len(st), "train": int(len(fit_on)), "holdout": len(hold), "candidates": tried, "chosen": chosen,
+           "holdout_vs_haiku": hold_agr}
     if audit_ids:
         aud = stories[stories["id"].isin(audit_ids)]
         rep["student_vs_opus"] = agreement(pred(aud), opus)
         rep["haiku_vs_opus"] = agreement(haiku, opus)
         rep["gate"] = grade(rep["student_vs_opus"], rep["haiku_vs_opus"])
-    final = Student().fit(st, haiku)
+    final = Student(**kw).fit(st, haiku)
     return final, rep
+
+
+def candidates():
+    """The students tried at each training: chosen on the newest held-out stories (by the teachers' labels), then the
+    chosen one must still pass the Opus gate."""
+    return [("words", {}), ("words+chars", {"chars": True}), ("words+chars+meaning", {"chars": True, "embed": True})]
