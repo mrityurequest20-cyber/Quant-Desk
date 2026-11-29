@@ -58,8 +58,28 @@ def _post(session, url, k, body, timeout=90):
     return session.post(url, headers={"Authorization": f"Bearer {k}", "Content-Type": "application/json"}, json=body, timeout=timeout)
 
 
-def probe(session=None) -> dict:
-    """Which keys are set and answer, and the model each will use. Prints no key."""
+SKIP = ("embed", "rerank", "guard", "reward", "vision", "-vl", "whisper", "tts", "audio", "image", "safety", "retriev", "parse",
+        "ocr", "clip", "coder", "code", "math", "kosmos", "deplot", "neva", "fuyu", "paligemma", "detector", "translate")
+RANK = ("llama-3.3-70b", "llama-4", "nemotron-super", "nemotron-70b", "deepseek-v3", "deepseek-r1", "qwen3-235b", "qwen3", "gpt-oss-120b",
+        "gpt-oss:120b", "mistral-large", "mixtral-8x22b", "gemma-3-27b", "llama-3.1-70b", "gpt-oss", "qwen2.5-72b", "gemini-2.5-flash",
+        "gemini-2.0-flash", "gemini", "70b", "72b", "49b", "32b", "27b")
+
+
+def candidates_from(listed: list[str], preferred: list[str]) -> list[str]:
+    """The models to try, best first: the preferred ones the key offers, then any other chat model it lists, ranked by
+    family and size (embedding, guard, vision and coding models are left out)."""
+    ids = [m.removeprefix("models/") for m in listed]
+    first = [m for m in preferred if m in ids]
+    chat = [m for m in ids if m not in first and not any(x in m.lower() for x in SKIP)]
+    def rank(m):
+        ml = m.lower()
+        return next((k for k, pat in enumerate(RANK) if pat in ml), len(RANK))
+    return first + sorted(chat, key=rank)
+
+
+def probe(session=None, tries: int = 5) -> dict:
+    """Which keys are set and answer, and the model each will use: the best model the key offers that answers a tiny
+    request (a model that needs paid credits is passed over for the next). Prints no key."""
     import requests
     session = session or requests.Session()
     out = {}
@@ -71,14 +91,17 @@ def probe(session=None) -> dict:
         try:
             r = session.get(spec["base"] + "/models", headers={"Authorization": f"Bearer {k}"}, timeout=30)
             have = [m.get("id", "") for m in (r.json().get("data") or [])] if r.ok else []
-            model = next((m for m in spec["models"] if m in have or ("models/" + m) in have), None) or (spec["models"][0] if not have else None)
-            if model is None:
-                out[p] = {"ok": False, "why": f"none of the preferred models is offered ({len(have)} models listed)"}
-                continue
-            t = _post(session, spec["base"] + "/chat/completions", k, {"model": model, "max_tokens": 5, "messages": [{"role": "user", "content": "Reply OK"}]}, 60)
-            out[p] = {"ok": t.ok, "model": model, "status": t.status_code, "models_listed": len(have)}
-            if not t.ok:
-                out[p]["why"] = (t.text or "")[:160].replace(k, "***")
+            cands = candidates_from(have, spec["models"]) if have else list(spec["models"])
+            tried = []
+            for model in cands[:tries]:
+                t = _post(session, spec["base"] + "/chat/completions", k, {"model": model, "max_tokens": 5, "messages": [{"role": "user", "content": "Reply OK"}]}, 60)
+                tried.append({"model": model, "status": t.status_code})
+                if t.ok:
+                    out[p] = {"ok": True, "model": model, "status": t.status_code, "models_listed": len(have), "tried": tried}
+                    break
+            else:
+                out[p] = {"ok": False, "why": "no listed model answered" if cands else f"none offered ({len(have)} listed)",
+                          "tried": tried, "models_listed": len(have), "listed_sample": sorted(cands)[:40]}
         except Exception as e:                                    # noqa: BLE001 - a provider that cannot be reached is reported, not raised
             out[p] = {"ok": False, "why": f"{type(e).__name__}"}
     return out
@@ -116,7 +139,7 @@ def _json_of(text: str) -> str:
 
 
 def label_with(provider: str, model: str, stories: pd.DataFrame, out: Path, budget_s: float, session=None,
-               say=print, sleep=time.sleep, clock=time.monotonic) -> dict:
+               say=print, sleep=time.sleep, clock=time.monotonic, on_save=lambda path: None, save_every_s: float = 600) -> dict:
     """Label `stories` (in order) with one provider until the time budget runs out; resumable (labels_<provider>.jsonl)."""
     import requests
     session = session or requests.Session()
@@ -126,8 +149,11 @@ def label_with(provider: str, model: str, stories: pd.DataFrame, out: Path, budg
     todo = stories[~stories["id"].isin(done)]
     gap = 60.0 / spec["rpm"]
     t0, n_ok, n_req, n_bad, wait = clock(), 0, 0, 0, gap
-    i, limited = 0, 0
+    i, limited, saved_at = 0, 0, clock()
     while i < len(todo):
+        if clock() - saved_at > save_every_s:                     # pushed as it goes: a cancel or a timeout loses minutes, not hours
+            on_save(path)
+            saved_at = clock()
         if clock() - t0 > budget_s:
             break
         part = todo.iloc[i:i + PER_REQUEST]
@@ -163,16 +189,24 @@ def label_with(provider: str, model: str, stories: pd.DataFrame, out: Path, budg
         n_ok += len(labs)
         i += PER_REQUEST
         sleep(gap)
+    on_save(path)
     say(f"  {provider} ({model}): {n_ok} labels in {n_req} requests, {n_bad} failed; {len(done) + n_ok} in all")
     return {"provider": provider, "model": model, "new": n_ok, "total": len(done) + n_ok, "requests": n_req, "failed": n_bad}
 
 
-def order(stories: pd.DataFrame, opus: pd.DataFrame, seed: int = 11) -> pd.DataFrame:
-    """What the free teachers label first: every Opus audit story (so each teacher can be graded), then a shuffled
-    sample of the rest, so each run adds second opinions across all years and sources."""
+def order(stories: pd.DataFrame, opus: pd.DataFrame, seed: int = 11, student=None) -> pd.DataFrame:
+    """What the free teachers label first: every Opus audit story (so each teacher can be graded); then, if a trained
+    student is given, the stories it is least sure of (a second opinion teaches it most where it is weakest); else a
+    shuffled sample of the rest, so each run adds second opinions across all years and sources."""
     a = stories[stories["id"].isin(set(opus.index))]
-    b = stories[~stories["id"].isin(set(opus.index))].sample(frac=1.0, random_state=seed)
-    return pd.concat([a, b], ignore_index=True)
+    rest = stories[~stories["id"].isin(set(opus.index))].sample(frac=1.0, random_state=seed)
+    if student is not None and len(rest):
+        try:
+            conf = pd.Series({p["id"]: p.get("conf", 1.0) for p in student.predict(rest)})
+            rest = rest.assign(_c=rest["id"].map(conf).fillna(1.0)).sort_values("_c", kind="stable").drop(columns="_c")
+        except Exception:                                         # noqa: BLE001 - no usable student: the shuffled order stands
+            pass
+    return pd.concat([a, rest], ignore_index=True)
 
 
 # ---- the vote ----------------------------------------------------------------------------------------------------

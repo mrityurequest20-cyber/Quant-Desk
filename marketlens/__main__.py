@@ -166,7 +166,7 @@ def _news_teachers(a) -> int:
         c_tag, l_tag = (a.release.split(",") + ["news-labels"])[:2]
         cs, store = ReleaseStore(c_tag), ReleaseStore(l_tag)
         cs.pull(a.corpus, [n for n in cs.assets() if n.endswith(".parquet")])
-        want = {"labels_haiku.jsonl", "labels_opus.jsonl", *(f"labels_{p}.jsonl" for p in NT.PROVIDERS)}
+        want = {"labels_haiku.jsonl", "labels_opus.jsonl", "student.joblib", *(f"labels_{p}.jsonl" for p in NT.PROVIDERS)}
         store.pull(a.out, [n for n in store.assets() if n in want])
     if a.mode == "grade":
         _, rep = NT.consensus(a.out)
@@ -179,11 +179,26 @@ def _news_teachers(a) -> int:
     print("teachers answering:", {p: v["model"] for p, v in live.items()} or "none")
     if not live:
         return 1
-    stories = NT.order(NL.select(NC.Corpus(a.corpus).read()), SM.teacher(a.out / "labels_opus.jsonl"))
+    student = None
+    if (a.out / "student.joblib").exists():                         # the student's weak spots first
+        try:
+            student = SM.Student.load(a.out / "student.joblib")
+        except Exception as e:                                        # noqa: BLE001
+            print(f"student not loaded ({type(e).__name__}): shuffled order")
+    stories = NT.order(NL.select(NC.Corpus(a.corpus).read()), SM.teacher(a.out / "labels_opus.jsonl"), student=student)
     per = a.minutes * 60 / len(live)
     import concurrent.futures as cf
     with cf.ThreadPoolExecutor(max_workers=len(live)) as ex:          # the providers' rate limits are separate: they label side by side
-        futs = {ex.submit(NT.label_with, p, v["model"], stories, a.out, a.minutes * 60): p for p, v in live.items()}
+        import threading
+        lock = threading.Lock()
+        def push(path):
+            if store and path.exists():
+                with lock:                                            # one upload at a time
+                    try:
+                        store.push(a.out, [path.name])
+                    except Exception as e:                            # noqa: BLE001 - the next save tries again
+                        print(f"push of {path.name} failed ({type(e).__name__})")
+        futs = {ex.submit(NT.label_with, p, v["model"], stories, a.out, a.minutes * 60, on_save=push): p for p, v in live.items()}
         for f in cf.as_completed(futs):
             try:
                 print(json.dumps(f.result()))

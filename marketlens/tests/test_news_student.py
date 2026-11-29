@@ -84,6 +84,10 @@ def test_train_and_grade_keeps_the_audit_out_of_the_graded_fit_and_reports_both_
     assert rep["train"] < rep["stories"] and rep["holdout"] == 300
     assert rep["haiku_vs_opus"]["event_type"] == 1.0 and rep["student_vs_opus"]["event_type"] > 0.9
     assert rep["gate"]["ship"] is True and m.predict(st.head(1))[0]["by"] == "student"
+    assert rep["chosen"] in rep["candidates"] and "holdout_score" in rep["candidates"][rep["chosen"]]     # the student is chosen, not assumed
+    assert {"words", "words+chars", "words+chars+meaning"} == set(rep["candidates"])
+    conf = rep["confident"]
+    assert conf["0.5"]["share"] >= conf["0.85"]["share"] and conf["0.85"]["event_type"] >= conf["0.5"]["event_type"] - 1e-9
 
 
 def test_the_cli_trains_grades_and_then_labels_only_new_stories(tmp_path):

@@ -55,7 +55,7 @@ def test_probe_picks_the_first_offered_model_and_never_shows_the_key(monkeypatch
     for k in ("NVIDIA_KEY", "GEMINI_KEY", "OLLAMA_KEY"):
         monkeypatch.delenv(k, raising=False)
     out = T.probe(FakeSession(["qwen/qwen3-32b", "llama-3.3-70b-versatile"], good))
-    assert out["groq"] == {"ok": True, "model": "llama-3.3-70b-versatile", "status": 200, "models_listed": 2}
+    assert out["groq"]["ok"] and out["groq"]["model"] == "llama-3.3-70b-versatile" and out["groq"]["models_listed"] == 2
     assert out["nvidia"]["ok"] is False and "sk-secret" not in json.dumps(out)
 
 
@@ -99,3 +99,41 @@ def test_consensus_grades_every_teacher_but_never_votes_with_opus(tmp_path):
         (tmp_path / f"labels_{name}.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
     voted, rep = T.consensus(tmp_path)
     assert set(rep["teachers"]) == {"haiku", "groq"} and len(voted) == 250 and int(voted["teachers"].max()) == 2
+
+
+def test_with_a_student_the_teachers_label_its_least_sure_stories_first():
+    st = stories(6)
+    opus = pd.DataFrame([{"id": "s5", "event_type": "results"}]).set_index("id")
+    class Stub:
+        def predict(self, df):
+            return [{"id": i, "conf": {"s0": 0.9, "s1": 0.2, "s2": 0.6, "s3": 0.4, "s4": 0.95}[i]} for i in df["id"]]
+    assert list(T.order(st, opus, student=Stub())["id"]) == ["s5", "s1", "s3", "s2", "s0", "s4"]       # audit first, then least sure
+    assert list(T.order(st, opus)["id"])[0] == "s5" and len(T.order(st, opus)) == 6
+
+
+def test_the_probe_ranks_the_models_a_key_offers_and_passes_over_one_that_needs_credits(monkeypatch):
+    monkeypatch.setenv("NVIDIA_KEY", "k")
+    for k in ("GROQ_KEY", "GEMINI_KEY", "OLLAMA_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    listed = ["nvidia/nv-embedqa-e5-v5", "meta/llama-guard-4-12b", "mistralai/mistral-small-24b-instruct", "nvidia/llama-3.3-nemotron-super-49b-v1.5",
+              "deepseek-ai/deepseek-r1"]
+    assert T.candidates_from(listed, ["meta/llama-3.3-70b-instruct"])[:2] == ["nvidia/llama-3.3-nemotron-super-49b-v1.5", "deepseek-ai/deepseek-r1"]
+    class Paywall(FakeSession):
+        def post(self, url, headers=None, json=None, timeout=None):
+            if json.get("model") == "nvidia/llama-3.3-nemotron-super-49b-v1.5":
+                return Resp(402, text="add credits")
+            return super().post(url, headers, json, timeout)
+    out = T.probe(Paywall(listed, good))
+    assert out["nvidia"]["ok"] and out["nvidia"]["model"] == "deepseek-ai/deepseek-r1"
+    assert [t["status"] for t in out["nvidia"]["tried"]] == [402, 200]
+
+
+def test_labels_are_saved_as_they_go_not_only_at_the_end(tmp_path, monkeypatch):
+    monkeypatch.setenv("GROQ_KEY", "k")
+    t = {"now": 0.0}
+    saves = []
+    def tick(x):
+        t["now"] += 400
+    T.label_with("groq", "m", stories(40), tmp_path, budget_s=1e9, session=FakeSession([], good), say=lambda *a: None, sleep=tick,
+                 clock=lambda: t["now"], on_save=lambda p: saves.append(sum(1 for _ in p.open())), save_every_s=600)
+    assert len(saves) >= 2 and saves[0] < 40 and saves[-1] == 40          # pushed mid-run, and once more at the end
