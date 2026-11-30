@@ -83,3 +83,24 @@ def test_cues_are_read_as_the_model_was_fitted_and_the_morning_run_skips_holiday
     assert PMR.run(tmp_path, now=pd.Timestamp("2026-11-26 08:47", tz="Asia/Kolkata"), gift=gift, closes={}) is None
     snap = PMR.run(tmp_path, now=pd.Timestamp("2026-11-27 08:47", tz="Asia/Kolkata"), gift=gift, closes={"ES=F": us})
     assert snap and json.loads((tmp_path / "data" / "premarket.json").read_text())["gift"]["last"] == 25100.0
+
+
+def test_a_site_rebuild_keeps_todays_premarket_brief_and_only_todays(tmp_path):
+    """30 Nov 2026: a 10:19 IST rebuild of the site wiped the 09:11 brief, which the morning job writes straight to the published site.
+    The rebuild now carries today's over; yesterday's stays behind, and a brief the new build made itself is never overwritten."""
+    import json
+    import pandas as pd
+    from marketlens import premarket as MP
+    now = pd.Timestamp("2026-11-30 10:19", tz="Asia/Kolkata")
+    old = tmp_path / "old.json"
+    old.write_text(json.dumps({"asof": "2026-11-30 09:11 IST", "lines": ["x"]}))
+    site = tmp_path / "site"
+    assert MP.keep(old, site, now) and json.loads((site / "data" / "premarket.json").read_text())["asof"] == "2026-11-30 09:11 IST"
+    other = tmp_path / "site2"
+    old.write_text(json.dumps({"asof": "2026-11-27 09:11 IST"}))
+    assert not MP.keep(old, other, now) and not (other / "data" / "premarket.json").exists()
+    old.write_text(json.dumps({"asof": "2026-11-30 09:14 IST"}))
+    assert not MP.keep(old, site, now)                                           # the site already has one: never overwritten
+    assert not MP.keep(tmp_path / "missing.json", tmp_path / "s3", now)
+    old.write_text("not json")
+    assert not MP.keep(old, tmp_path / "s4", now)

@@ -69,6 +69,9 @@ def main(argv=None) -> int:
     sub.add_parser("news-probe", help="news P0: which news sources answer from here, how far back, and whether the Anthropic key works")
     pm = sub.add_parser("premarket", help="the morning snapshot: GIFT NIFTY and the overnight cues, through the nightly model")
     pm.add_argument("--site", type=Path, required=True, help="the published site folder (its data/premarket_model.json is read, data/premarket.json written)")
+    kp = sub.add_parser("keep-premarket", help="carry today's pre-market brief (from the published site) into a freshly built site")
+    kp.add_argument("--old", type=Path, required=True, help="data/premarket.json as currently published (may be missing)")
+    kp.add_argument("--site", type=Path, required=True, help="the newly assembled site folder")
     s = sub.add_parser("site", help="assemble the static site: the web app plus a data folder")
     s.add_argument("--data", type=Path, required=True)
     s.add_argument("--out", type=Path, required=True)
@@ -91,6 +94,10 @@ def main(argv=None) -> int:
         print(json.dumps(NC.stats(c), indent=1))
         if store:
             store.push(a.dest, c.files())
+        return 0
+    if a.cmd == "keep-premarket":
+        from .premarket import keep
+        keep(a.old, a.site)
         return 0
     if a.cmd == "premarket":
         from .premarket import run as premarket_run
