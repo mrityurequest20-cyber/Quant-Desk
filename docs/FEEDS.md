@@ -8,8 +8,8 @@ fills are priced from whichever feed the relay shows.
 
 | Segment | 1st | 2nd | 3rd | Last resort |
 |---|---|---|---|---|
-| Indices, NSE cash, NSE futures | Kite | — | — | Kotak |
-| Index and stock **options** | Kite (full mode: the bid and offer) | — | — | Kotak (last price only) |
+| Indices, NSE cash, NSE futures | Kite | **Angel One** | — | Kotak (until `KOTAK_POLL` goes off) |
+| Index and stock **options** | Kite (full mode: the bid and offer) | **Angel One** (FULL quote: a book too) | — | Kotak (last price only, until `KOTAK_POLL` goes off) |
 | **MCX options** (`mopt`) | **Fyers** | Kite | — | Kotak |
 | **Currency options** (`copt`) | **Angel One** | Fyers | Kite | Kotak |
 | **MCX** commodities | **Fyers** | Kite | — | Kotak |
@@ -24,6 +24,16 @@ table to the Worker as `FEED_ROUTES`, and a test checks that the two match.
 - A feed not in a segment's list is still kept and compared, but never shown for it.
 
 Until Fyers and Angel One deliver, their segments show exactly what they show today: Kite, then Kotak.
+
+**30 Nov 2026, owner: Angel One, not Kotak, is the second source behind Kite for NSE and BSE.** On the first live day Kotak refused
+3,164 of 7,360 polls at a steady 22 a second. Angel One's feed (`angel-feed.yml --nse`, `quantdesk/data/angel_nse.py`) now carries the
+index spots, every F&O stock's cash price, futures, and option windows around the money, from Angel One's public instrument master
+under the desk's own names. Tiers share one rate limit (3 a second, 60 a minute, 50 instruments a call): every cycle the spots,
+futures, stock prices and index option windows; then the stock option windows in rotation. A rate refusal halves the per-minute
+budget instead of ending the day (three end it). The relay checks Kite against Angel One when Angel One's price is fresh, else
+Kotak's. Kotak's poller stays on (`KOTAK_POLL: "on"` in wrangler.jsonc) until Angel One's NSE feed has proved itself live; then
+the switch goes `"off"`. Before going live, run **Actions > Angel One mapping check** (no login): it lists any desk name the
+master does not carry.
 
 **Why this split:**
 - Kite already carries everything the desk trades (3,000 instruments a connection, five levels of book), so it

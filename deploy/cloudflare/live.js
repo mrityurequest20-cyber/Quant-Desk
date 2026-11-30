@@ -61,7 +61,14 @@ function bearer(request) {
 // Two live sources feed one board: Kite's websocket (pushed by the recorder, source "z") and Kotak's REST quotes (polled by the board itself on a Durable Object alarm,
 // source "k"). Per instrument the board keeps the latest quote of each, shows the fresher one with its source, and flags the instrument when the two disagree.
 const FRESH_S = 60;                     // a quote this young counts as live for comparing and enriching
-const TOL = { opt: 3.0, other: 0.5 };   // percent: options have wide spreads and thin books; a spot or a future that differs more than this between two brokers is a fault
+const TOL = { opt: 3.0, other: 0.5 };
+// The second source a Kite price is checked against: Angel One when its price is fresh, else Kotak (owner, 30 Nov 2026). Both sides fresh (FRESH_S) and priced, or none.
+const BACKUPS = ["a", "k"];
+function backupOf(e, now) {
+	if (!(e.z && e.z.ltp > 0 && (now - e.z.at) / 1000 <= FRESH_S)) return null;
+	for (const c of BACKUPS) if (e[c] && e[c].ltp > 0 && (now - e[c].at) / 1000 <= FRESH_S) return e[c];
+	return null;
+}   // percent: options have wide spreads and thin books; a spot or a future that differs more than this between two brokers is a fault
 const SEG_KOTAK = new Set(["nse_cm", "bse_cm", "nse_fo", "bse_fo"]);
 
 export function configured(env) {
@@ -430,7 +437,9 @@ export class LiveBoard {
 		});
 	}
 
-	kotakConfigured() { return String(this.env.KOTAK_CONSUMER_KEY || "").trim().length >= 10; }
+	// Kotak polls only with its key AND while KOTAK_POLL is not "off" (owner, 30 Nov 2026: Angel One, not Kotak, is the second source; the switch goes off
+	// once Angel One's NSE feed has proved itself). Positions and the agreement tally do not depend on it: they also run from Kite's pushes.
+	kotakConfigured() { return String(this.env.KOTAK_CONSUMER_KEY || "").trim().length >= 10 && String(this.env.KOTAK_POLL || "on").trim().toLowerCase() !== "off"; }
 
 	// Drop what has not been seen for 4 days (an expired weekly option, a retired symbol), so the board cannot fill for good. A weekend's last prices stay, showing their age.
 	prune(now) {
@@ -585,15 +594,20 @@ export class LiveBoard {
 		}
 		const a = this.agree;
 		let both = 0, dis = 0, ob = 0, od = 0;
-		const fresh = { z: {}, k: {} };                                                     // names each source holds fresh, by segment (the wide universe arriving)
+		const fresh = { z: {}, a: {}, k: {} };                                              // names each source holds fresh, by segment (the wide universe arriving)
 		for (const e of this.quotes.values()) {
-			for (const src of ["z", "k"]) if (e[src] && (now - e[src].at) / 1000 <= FRESH_S) { const g = /^[a-z]{1,6}$/.test(String(e[src].s)) ? e[src].s : "other"; fresh[src][g] = (fresh[src][g] || 0) + 1; }
-			if (!(e.z && e.k) || (now - e.z.at) / 1000 > FRESH_S || (now - e.k.at) / 1000 > FRESH_S || !(e.z.ltp > 0) || !(e.k.ltp > 0)) continue;
-			const opt = isOpt(e.z.s), bad = (Math.abs(e.z.ltp - e.k.ltp) / e.z.ltp) * 100 > (opt ? TOL.opt : TOL.other);
+			for (const src of ["z", "a", "k"]) if (e[src] && (now - e[src].at) / 1000 <= FRESH_S) { const g = /^[a-z]{1,6}$/.test(String(e[src].s)) ? e[src].s : "other"; fresh[src][g] = (fresh[src][g] || 0) + 1; }
+			const b = backupOf(e, now);
+			if (!b) continue;
+			const opt = isOpt(e.z.s), bad = (Math.abs(e.z.ltp - b.ltp) / e.z.ltp) * 100 > (opt ? TOL.opt : TOL.other);
 			both += 1; if (bad) dis += 1;
 			if (opt) { ob += 1; if (bad) od += 1; }
 		}
-		for (const src of ["z", "k"]) for (const [g, n] of Object.entries(fresh[src])) if (n > (a.peak[src][g] || 0)) a.peak[src][g] = n;      // the most names fresh in any one cycle
+		for (const src of ["z", "a", "k"]) {                                                // the most names fresh in any one cycle (Angel One's bucket from its first fresh name)
+			if (!a.peak[src] && !Object.keys(fresh[src]).length) continue;
+			a.peak[src] = a.peak[src] || {};
+			for (const [g, n] of Object.entries(fresh[src])) if (n > (a.peak[src][g] || 0)) a.peak[src][g] = n;
+		}
 		a.cycles += 1; a.both += both; a.disagree += dis; a.opt_both += ob; a.opt_disagree += od; a.last_at = now;
 		if (both >= 20) a.worst_cycle_pct = Math.max(a.worst_cycle_pct, round2((dis / both) * 100));      // a cycle with a handful of pairs says nothing about the day
 	}
@@ -639,9 +653,10 @@ export class LiveBoard {
 				src[s].n += 1;
 				if (src[s].newest === null || a < src[s].newest) src[s].newest = a;
 			}
-			if (e.z && e.k && (now - e.z.at) / 1000 <= FRESH_S && (now - e.k.at) / 1000 <= FRESH_S && e.z.ltp > 0 && e.k.ltp > 0) {
+			const b = backupOf(e, now);
+			if (b) {
 				both += 1;
-				if ((Math.abs(e.z.ltp - e.k.ltp) / e.z.ltp) * 100 > (isOpt(e.z.s) ? TOL.opt : TOL.other)) disagree += 1;
+				if ((Math.abs(e.z.ltp - b.ltp) / e.z.ltp) * 100 > (isOpt(e.z.s) ? TOL.opt : TOL.other)) disagree += 1;
 			}
 		}
 		const k = this.k;
@@ -737,6 +752,10 @@ export class LiveBoard {
 		const url = new URL(request.url), path = url.pathname;
 		if (now - this.lastPrune > 5 * 60000) this.prune(now);                                  // also when only Kite is pushing and no alarm runs
 		this.recordPositions(now);
+		if (!this.kotakConfigured() && Math.floor(now / 60000) !== this.tallyMinute) {         // with Kotak not polling, the agreement tally runs from Kite's pushes, once a minute
+			this.tallyMinute = Math.floor(now / 60000);
+			try { this.tally(now); } catch (e) { /* a tally problem never costs the live view */ }
+		}
 		await this.maybeFlush(now);
 		await this.arm().catch(() => {});
 		if (path === "/news" || path === "/news/ingest" || path === "/news/intel" || path === "/news/intel/ingest") return this.news.handle(request, url, now);   // the digest and its cards (news.js)

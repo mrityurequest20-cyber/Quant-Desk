@@ -1,0 +1,29 @@
+# Angel One's PUBLIC instrument master against the desk's NSE/BSE names (quantdesk/data/angel_nse.py): which index spots, F&O stock
+# prices, futures and option chains map, and which do not. Counts and names only: no login, no secret, no price, nothing sent anywhere.
+# Run it by hand (Actions > Angel One mapping check > Run workflow) before Angel One's NSE feed goes live, and after any change to the master.
+name: Angel One mapping check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  map:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Map the desk's names to Angel One's public instrument master
+        run: python -m quantdesk data angel-map --out angel_map.json
+      - name: The report (counts and names only)
+        if: always()
+        run: if [ -f angel_map.json ]; then { echo '```'; cat angel_map.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; fi

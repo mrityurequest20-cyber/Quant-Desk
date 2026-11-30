@@ -508,10 +508,10 @@ feeds:
   # goes to the option chains and books. Off (false) puts the quotes back on REST. A socket that cannot log in or stops delivering hands the quotes back to REST by itself.
   fyers_socket: true
   routes:
-    idx: [z, k]          # indices: Kite, Kotak behind it
-    eq:  [z, k]          # NSE cash prices of the F&O stocks
-    fut: [z, k]          # NSE index and stock futures (and BSE index futures)
-    opt: [z, k]          # index and stock options: Kite carries the bid and offer (Kotak's chain has none)
+    idx: [z, a, k]       # indices: Kite, then Angel One (owner, 30 Nov 2026: Angel One, not Kotak, behind Kite), Kotak last until Angel One proves itself
+    eq:  [z, a, k]       # NSE cash prices of the F&O stocks
+    fut: [z, a, k]       # NSE index and stock futures (and BSE index futures)
+    opt: [z, a, k]       # index and stock options: Kite carries the bid and offer; Angel One's FULL quote carries a book too (Kotak's chain has none)
     mopt: [f, z, k]      # MCX options: Fyers first, as MCX futures (owner, 13 Nov 2026: "the data feed for mcx should come from fyers"); Kite in its hours behind it
     copt: [a, f, z, k]   # currency options: Angel One first, as currency futures ("currency would be angel one"); Fyers, then Kite behind it
     mcx: [f, z, k]       # commodities: Fyers first (owner, 13 Nov 2026), Kite behind it

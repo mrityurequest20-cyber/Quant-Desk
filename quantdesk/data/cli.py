@@ -185,7 +185,11 @@ def register(sub):
     x.add_argument("--until", default="23:58", help="HH:MM IST")
     x.add_argument("--metrics", help="write the run's counts (no price, no token) here as JSON")
     x.add_argument("--check", action="store_true", help="one round with today's token, sending nothing: proves the login and the data (counts only)")
+    x.add_argument("--nse", action="store_true", help="also the NSE/BSE segments (indices, F&O cash, futures, option windows) as the second source behind Kite (angel_nse.py)")
     x.set_defaults(fn=cmd_angel_feed)
+    x = ss.add_parser("angel-map", help="Angel One: map the desk's NSE/BSE names to Angel One's PUBLIC instrument master and report counts and names (no login, no price)")
+    x.add_argument("--out", help="write the report here as JSON")
+    x.set_defaults(fn=cmd_angel_map)
     x = ss.add_parser("kite-compare", help="Kite: the session's measures from a recorded folder (counts and ratios only)")
     x.add_argument("--dir", required=True)
     x.add_argument("--day", required=True, help="YYYY-MM-DD")
@@ -465,7 +469,7 @@ def cmd_angel_feed(cfg, a):
         return
     try:
         from .tape import tee                                          # audit K-20: every quote also to the day's tape (MARKET_TAPE_DIR, set by the workflow)
-        rep = A.run(a.until, key, jwt, tee(LivePusher(url, ingest, src="a"), os.environ.get("MARKET_TAPE_DIR"), "a"))
+        rep = A.run(a.until, key, jwt, tee(LivePusher(url, ingest, src="a"), os.environ.get("MARKET_TAPE_DIR"), "a"), nse=a.nse)
     except (OSError, ValueError) as exc:                            # Angel One or the network, or an answer that is not JSON: a warning, not a red run
         rep = {"stopped": f"Angel One side: {type(exc).__name__}"}
         print(f"::warning::angel-feed: {rep['stopped']}")
@@ -475,8 +479,28 @@ def cmd_angel_feed(cfg, a):
         print(f"::warning::angel-feed: an answer it could not read: {n}")
     print(f"angel-feed: {rep.get('contracts', 0)} contracts, {rep.get('cycles', 0)} cycles, {rep.get('pushed', 0)} quotes pushed, "
           f"{rep.get('books', 0)} books, {rep.get('errors', 0)} errors; stopped: {rep.get('stopped')}")
+    if a.nse:
+        print(f"angel-feed NSE: {rep.get('nse_quotes_listed', 0)} names listed ({rep.get('nse_missing', 0)} not in Angel One's master), {rep.get('nse_cycles', 0)} cycles, "
+              f"{rep.get('nse_calls', 0)} calls, {rep.get('nse_pushed', 0)} quotes pushed, option window {rep.get('nse_window', 0)}, {rep.get('nse_errors', 0)} errors; "
+              f"rate refusals {rep.get('blocks', 0)}")
     if str(rep.get("stopped", "")).startswith(("Angel One refused", "blocked")):
         print(f"::warning::angel-feed: {rep['stopped']}")
+
+
+def cmd_angel_map(cfg, a):
+    """The no-login mapping check: Angel One's public instrument master against the desk's NSE/BSE names (counts and names only)."""
+    import datetime as _dt
+    import json as _json
+
+    from . import angel_feed as A
+    from . import angel_nse as N
+    rep = N.check(A.load_master(), _dt.datetime.now(A.IST).date())
+    text = _json.dumps(rep, indent=1, default=str)
+    print(text)
+    if a.out:
+        Path(a.out).write_text(text)
+    if rep["missing_n"] or len(rep["indices"]) < len(N.INDICES):
+        print(f"::warning::angel-map: {rep['missing_n']} desk names not found in Angel One's master; indices found {sorted(rep['indices'])}")
 
 
 def cmd_kite_compare(cfg, a):
