@@ -9,7 +9,9 @@
   "vars": {
     "ORIGIN": "https://mrityurequest20-cyber.github.io/Quant-Desk",
     // which broker's feed the live relay SHOWS for which kind of instrument (deploy/cloudflare/routes.js, docs/FEEDS.md); the same table as config/quantdesk.yaml feeds.routes (a test compares them)
-    "FEED_ROUTES": "{\"idx\":[\"z\",\"k\"],\"eq\":[\"z\",\"k\"],\"fut\":[\"z\",\"k\"],\"opt\":[\"z\",\"k\"],\"mopt\":[\"f\",\"z\",\"k\"],\"copt\":[\"a\",\"f\",\"z\",\"k\"],\"mcx\":[\"f\",\"z\",\"k\"],\"cds\":[\"a\",\"f\",\"z\",\"k\"]}"
+    // KOTAK_POLL: "off" stops the relay polling Kotak (owner, 30 Nov 2026: Angel One is the second source behind Kite); kept "on" until Angel One's NSE feed has proved itself
+    "KOTAK_POLL": "on",
+    "FEED_ROUTES": "{\"idx\":[\"z\",\"a\",\"k\"],\"eq\":[\"z\",\"a\",\"k\"],\"fut\":[\"z\",\"a\",\"k\"],\"opt\":[\"z\",\"a\",\"k\"],\"mopt\":[\"f\",\"z\",\"k\"],\"copt\":[\"a\",\"f\",\"z\",\"k\"],\"mcx\":[\"f\",\"z\",\"k\"],\"cds\":[\"a\",\"f\",\"z\",\"k\"]}"
   },
   "observability": { "enabled": true },
   // The live price relay (deploy/cloudflare/live.js): one Durable Object holds the latest snapshot the Kite recorder pushes every 5 seconds.

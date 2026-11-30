@@ -1,4 +1,5 @@
-"""The Angel One feed: currency futures, every five seconds, to the private live relay (docs/FEEDS.md).
+"""The Angel One feed: currency futures, every five seconds, to the private live relay (docs/FEEDS.md); since 30 Nov 2026, with `nse`,
+the NSE/BSE segments too, as the second source behind Kite in place of Kotak's poller (angel_nse.py).
 
 The owner's split of 13 Nov 2026: Kite carries indices, stocks and options; Fyers carries MCX; **Angel One carries
 currency**; Kotak stands behind everything. The relay's `feeds.routes` puts Angel One first for currency (`cds`); this
@@ -46,6 +47,9 @@ AUTHORITY_ENDS = dt.date(2027, 12, 31)                          # docs/AUTONOMY.
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 CURRENCY = re.compile(r"^[A-Z]{6}$")
 REFUSED_CODES = {"AG8001", "AG8002", "AG8003"}                  # invalid, expired, missing token
+EXCHANGES = {"CDS", "NSE", "NFO", "BSE", "BFO"}                 # currency, and since 30 Nov 2026 the NSE/BSE segments (angel_nse.py)
+MAX_BLOCKS = 3                                                  # rate refusals in a day before the feed stops: each one halves the per-minute budget first
+BACKOFF_S = 60.0
 
 
 class Blocked(Exception):
@@ -78,10 +82,12 @@ class AngelData:
         self.limiter = limiter or Limiter(PER_SECOND, PER_MINUTE)
         self.calls = 0
 
-    def quote(self, tokens: list[str]) -> dict:
+    def quote(self, tokens: list[str], exch: str = "CDS") -> dict:
+        if exch not in EXCHANGES:
+            raise ValueError("not an exchange this feed reads")
         self.limiter.wait()
         self.calls += 1
-        req = urllib.request.Request(ROOT + QUOTE_PATH, data=json.dumps({"mode": "FULL", "exchangeTokens": {"CDS": list(tokens)}}).encode(),
+        req = urllib.request.Request(ROOT + QUOTE_PATH, data=json.dumps({"mode": "FULL", "exchangeTokens": {exch: list(tokens)}}).encode(),
                                      method="POST", headers=self._h)
         try:
             with self._open(req, timeout=TIMEOUT_S) as r:
@@ -310,8 +316,10 @@ def _at(hhmm: str, day: dt.date) -> dt.datetime:
     return dt.datetime.combine(day, dt.time(h, m), IST)
 
 
-def run(until: str, api_key: str, jwt: str, pusher, opener=None, now=lambda: dt.datetime.now(IST), sleep=time.sleep, interval: float = INTERVAL_S) -> dict:
-    """Stream until `until` (HH:MM IST) or the currency close. Returns the run's counts (no price, no token)."""
+def run(until: str, api_key: str, jwt: str, pusher, opener=None, now=lambda: dt.datetime.now(IST), sleep=time.sleep, interval: float = INTERVAL_S,
+        nse: bool = False) -> dict:
+    """Stream until `until` (HH:MM IST) or the currency close; with `nse`, the NSE/BSE universe too (angel_nse.py) in its own session.
+    Returns the run's counts (no price, no token)."""
     start = now()
     stop = min(_at(until, start.date()), dt.datetime.combine(start.date(), SESSION[1], IST))
     master = load_master(opener)
@@ -321,7 +329,15 @@ def run(until: str, api_key: str, jwt: str, pusher, opener=None, now=lambda: dt.
     if not names:
         rep["stopped"] = "no currency futures in Angel One's instrument master"
         return rep
-    feed = AngelFeed(AngelData(api_key, jwt, opener=opener), names, pusher, now=now, options=options)
+    api = AngelData(api_key, jwt, opener=opener)
+    feed = AngelFeed(api, names, pusher, now=now, options=options)
+    nfeed = None
+    if nse:
+        from . import angel_nse as N
+        uni = N.build(master, start.date())
+        nfeed = N.NSEFeed(api, uni, pusher, now)
+        rep.update(nse_quotes_listed=len(uni["quotes"]), nse_missing=len(uni["missing"]), nse_option_contracts=len(uni["options"]))
+    blocks = 0
     if now().time() < SESSION[0]:
         wait = (dt.datetime.combine(start.date(), SESSION[0], IST) - now()).total_seconds()
         if wait > 0:
@@ -332,9 +348,19 @@ def run(until: str, api_key: str, jwt: str, pusher, opener=None, now=lambda: dt.
             t0 = time.monotonic()
             try:
                 feed.cycle()
+                if nfeed:
+                    nfeed.cycle()
             except Blocked:
-                rep["stopped"] = "blocked by Angel One (HTTP 429): stopped for the day"
-                break
+                # Angel One said slow down: halve the per-minute budget and wait a minute; only repeated refusals stop the day
+                blocks += 1
+                rep["blocks"] = blocks
+                if blocks >= MAX_BLOCKS:
+                    rep["stopped"] = f"blocked by Angel One (HTTP 429) {blocks} times: stopped for the day"
+                    break
+                api.limiter.pm = max(10, api.limiter.pm // 2)
+                rep["per_minute"] = api.limiter.pm
+                sleep(BACKOFF_S)
+                continue
             except Refused:
                 rep["stopped"] = "Angel One refused today's session"
                 break
@@ -342,6 +368,8 @@ def run(until: str, api_key: str, jwt: str, pusher, opener=None, now=lambda: dt.
     finally:
         pusher.stop()
     rep.update(feed.stats, calls=feed.api.calls, push=pusher.stats())
+    if nfeed:
+        rep.update(nfeed.stats)
     return rep
 
 
