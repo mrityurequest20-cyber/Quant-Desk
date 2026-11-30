@@ -144,3 +144,7 @@ def test_the_live_payload_carries_the_deep_students_own_audit_and_nothing_when_a
     a = _deep_audit(tmp_path)
     assert a["very_sure_share"] == 0.38 and a["very_sure_agree"] == 0.96 and a["against"] == "Claude Opus"
     assert a["bands"] == [{"band": "0.9-1.0", "n": 120, "stated": 0.95, "actual": 0.94}]
+    (tmp_path / "deep_e5-small_report.json").write_text(json.dumps({"calibration_check": [{"band": "0.0-0.4", "n": 100, "stated": 0.3, "actual": 0.4},
+                                                                                          {"band": "0.9-1.0", "n": 300, "stated": 0.96, "actual": 0.958}]}))
+    b = _deep_audit(tmp_path)                                         # an older report: the most confident band stands in
+    assert b["very_sure_agree"] is None and b["top_agree"] == 0.958 and b["top_share"] == 0.75

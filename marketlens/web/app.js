@@ -812,7 +812,9 @@ function newsLivePaint(N) {
 function sureTip(I) {                                   // what "very sure" means, and against whom
   const a = I && I.audit;
   const base = "Agreement with Claude Opus, the audit labeller, on stories the student never trained on: a model, not people.";
-  return a && fin(a.very_sure_agree) ? `${base} Very sure: ${pct(a.very_sure_agree, 0)} agree on the kind of news, and ${pct(a.very_sure_share, 0)} of stories get it.` : base;
+  if (a && fin(a.very_sure_agree)) return `${base} Very sure: ${pct(a.very_sure_agree, 0)} agree on the kind of news, and ${pct(a.very_sure_share, 0)} of stories get it.`;
+  if (a && fin(a.top_agree)) return `${base} Its most confident labels (90%+ stated): ${pct(a.top_agree, 0)} agree on the kind of news, ${pct(a.top_share, 0)} of stories.`;
+  return base;
 }
 function intelLine(o, I) {
   const pp = (v) => (fin(v) ? pct(v, 0) : "—");
@@ -862,7 +864,7 @@ function newsIntelPaint() {
     const g = groups.find((x) => x.key === key);
     if (g) g.also.push(c); else groups.push({ key, c, also: [] });
   }
-  slot.innerHTML = `<p class="simple">${I.cards.length} event headline${I.cards.length === 1 ? "" : "s"} in ${groups.length} group${groups.length === 1 ? "" : "s"}, labelled by the ${I.student === "deep" ? "deep" : "local"} model ${age === null ? "" : age < 1 ? "just now" : age + " min ago"}${I.audit && fin(I.audit.very_sure_agree) ? ` (its "very sure" labels agree with the Claude Opus audit ${pct(I.audit.very_sure_agree, 0)} of the time and cover ${pct(I.audit.very_sure_share, 0)} of stories: agreement with a model, not with people)` : ""}. For each: what this kind of news has done on that instrument since 2019, measured, and the closest past headlines.</p>
+  slot.innerHTML = `<p class="simple">${I.cards.length} event headline${I.cards.length === 1 ? "" : "s"} in ${groups.length} group${groups.length === 1 ? "" : "s"}, labelled by the ${I.student === "deep" ? "deep" : "local"} model ${age === null ? "" : age < 1 ? "just now" : age + " min ago"}${I.audit && fin(I.audit.very_sure_agree) ? ` (its "very sure" labels agree with the Claude Opus audit ${pct(I.audit.very_sure_agree, 0)} of the time and cover ${pct(I.audit.very_sure_share, 0)} of stories: agreement with a model, not with people)` : I.audit && fin(I.audit.top_agree) ? ` (its most confident labels, 90%+, agree with the Claude Opus audit ${pct(I.audit.top_agree, 0)} of the time and cover ${pct(I.audit.top_share, 0)} of stories: agreement with a model, not with people)` : ""}. For each: what this kind of news has done on that instrument since 2019, measured, and the closest past headlines.</p>
     ${groups.map(({ c, also }) => `<div style="border-top:1px solid var(--line);padding:8px 0">
       <div><span class="muted small">${hm(Date.parse(c.ts))}${c.source ? " · " + esc(c.source) : ""}${c.outlets > 1 ? ` · first of ${c.outlets} outlets` : ""}</span> ${c.link ? `<a href="${esc(c.link)}" target="_blank" rel="noopener">${esc(c.title)}</a>` : esc(c.title)}</div>
       <div style="margin:3px 0"><span class="chip">${esc(evName(c.label.kind))}</span> <span class="chip ${c.label.importance === "critical" || c.label.importance === "high" ? "elevated" : ""}">${esc(c.label.importance)}</span>

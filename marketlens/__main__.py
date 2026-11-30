@@ -319,6 +319,12 @@ def _news_live(a) -> int:
         store = ReleaseStore(a.release)
         have = set(store.assets())
         store.pull(a.out, [n for n in ("student_deep.tar.gz", "deep_report.json", "student.joblib", "student_report.json") if n in have])
+        try:                                                          # the chosen deep model's own report: its audit coverage
+            chosen = json.loads((a.out / "deep_report.json").read_text()).get("chosen")
+            if chosen and f"deep_{chosen}_report.json" in have:
+                store.pull(a.out, [f"deep_{chosen}_report.json"])
+        except (OSError, ValueError):
+            pass
     stories = NV.stories_from_digest(a.digest)
     if a.nse:                                                         # the exchange's own filings, with exact times
         import datetime as _dt
@@ -363,7 +369,10 @@ def _deep_audit(folder: Path) -> dict | None:
     cov, cal = rep.get("coverage_95") or {}, rep.get("calibration_check") or []
     if not cov and not cal:
         return None
+    top = next((b for b in cal if str(b.get("band", "")).startswith("0.9")), None)     # its most confident labels (90%+)
+    tot = sum(int(b.get("n") or 0) for b in cal)
     return {"very_sure_share": cov.get("share"), "very_sure_agree": cov.get("event_type"), "n": cov.get("n"),
+            "top_share": round(top["n"] / tot, 3) if top and tot else None, "top_agree": top.get("actual") if top else None,
             "bands": [{k: b.get(k) for k in ("band", "n", "stated", "actual")} for b in cal][:6], "against": "Claude Opus"}
 
 

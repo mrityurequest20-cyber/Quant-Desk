@@ -54,6 +54,14 @@
   // ---- time: years to an expiry's 15:30 IST close, from now (ms) ----
   function expiryDate(dd, mon, yy) { return `20${yy}-${String(MON[mon] + 1).padStart(2, "0")}-${dd}`; }
   function istDate(ms) { return new Date(ms + 5.5 * 3600e3).toISOString().slice(0, 10); }
+  // the front expiry as the close-of-day history defines it (vol.front, min_days=2): the nearest readable expiry at
+  // least two calendar days after today's date, so a live front IV is compared with a history of the same kind of
+  // option (on a Monday the next day's weekly is not the front, as it was not in any close-of-day row)
+  const FRONT_MIN_DAYS = 2;
+  function frontExpiry(r, nowMs) {
+    const today = Date.parse(istDate(nowMs) + "T00:00:00Z");
+    return (r.expiries || []).find((e) => e.ok && (Date.parse(e.expiry + "T00:00:00Z") - today) / 86400e3 >= FRONT_MIN_DAYS) || null;
+  }
   // ---- the trading clock (engine/vol.py): weekdays 1, other days WEEKEND_W; the year is BYEAR units ----
   // Live option IVs are read on calendar time like the exchange quotes them; the end-of-day history of the front
   // expiry's IV (iv_front) is on the trading clock, so a live front IV is restated the same way before it is compared.
@@ -533,7 +541,7 @@
     return out.sort((x, y) => x.t - y.t);
   }
 
-  const api = { POS_COLS, positioning, posRow, posObj, posEvents, buildup, maxPain, optName, intraday, gammaMap, b76Gamma, readSet, futuresMonths, constantMaturity, walls, istDate, b76, impliedVol, ndtri, readExpiry, readUnderlying, chains, yearsTo, mcxCloseHHMM, usDst, clockDays, tradingIV, sessionMove, BYEAR, pctVsHistory, oiVsClose, futuresToday, OPT };
+  const api = { POS_COLS, positioning, posRow, posObj, posEvents, buildup, maxPain, optName, intraday, gammaMap, b76Gamma, readSet, futuresMonths, constantMaturity, walls, istDate, b76, impliedVol, ndtri, readExpiry, readUnderlying, chains, yearsTo, mcxCloseHHMM, usDst, clockDays, tradingIV, sessionMove, BYEAR, frontExpiry, FRONT_MIN_DAYS, pctVsHistory, oiVsClose, futuresToday, OPT };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.LiveCore = root.LiveCore || api;          // also global when loaded as CommonJS (Node), as the Worker's modules read it
 })(typeof window !== "undefined" ? window : globalThis);

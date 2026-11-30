@@ -118,7 +118,7 @@ export function cleanIntel(b) {
 	const out = { v: 1, asof: b.asof, student: ["deep", "linear"].includes(b.student) ? b.student : "", big_z: r4(b.big_z, 0, 10), chance: r4(b.chance, 0, 1),
 		model: m ? { used: m.used === true, test: pick(m.test && typeof m.test === "object" ? m.test : {}, { n: [0, 1e7], auc: [0, 1], skill: [-1, 1] }) } : null, cards,
 		...(b.audit && typeof b.audit === "object" && !Array.isArray(b.audit) ? { audit: {
-			...pick(b.audit, { very_sure_share: [0, 1], very_sure_agree: [0, 1], n: [0, 1e7] }),
+			...pick(b.audit, { very_sure_share: [0, 1], very_sure_agree: [0, 1], top_share: [0, 1], top_agree: [0, 1], n: [0, 1e7] }),
 			bands: (Array.isArray(b.audit.bands) ? b.audit.bands : []).slice(0, 6).filter((x) => x && isStr(x.band) && /^[0-9.]+-[0-9.]+$/.test(x.band))
 				.map((x) => ({ band: x.band, ...pick(x, { n: [0, 1e7], stated: [0, 1], actual: [0, 1] }) })) } } : {}) };
 	while (out.cards.length && JSON.stringify(out).length > MAX_INTEL_CHARS) out.cards.pop();

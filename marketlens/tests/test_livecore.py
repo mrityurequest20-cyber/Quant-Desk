@@ -43,3 +43,18 @@ def test_the_cost_to_act_is_the_straddles_two_sided_spread_and_only_from_real_qu
     a, b = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout)
     assert abs(a["round_trip"] - 0.6 / 10.0) < 1e-9 and abs(a["one_way"] - 0.03) < 1e-9 and abs(a["spread_pts"] - 0.6) < 1e-9
     assert b is None
+
+
+def test_the_live_front_is_the_close_of_day_front_two_calendar_days_out():
+    """On Monday 30 Nov 2026 the Tuesday weekly (1 day) is not the front, as at Monday's close vol.front would skip it;
+    on the Friday before it was (4 days). Unreadable expiries are passed over either way."""
+    import json, subprocess
+    from pathlib import Path
+    js = Path(__file__).resolve().parents[1] / "web" / "livecore.js"
+    r = {"expiries": [{"expiry": "2026-12-01", "ok": True}, {"expiry": "2026-12-03", "ok": False}, {"expiry": "2026-12-08", "ok": True}]}
+    code = (f"const L=require({json.dumps(str(js))}); const r={json.dumps(r)};"
+            "const at=(s)=>Date.parse(s+'+05:30');"
+            "console.log(JSON.stringify([L.frontExpiry(r, at('2026-11-30T10:00:00')).expiry, L.frontExpiry(r, at('2026-11-27T15:00:00')).expiry,"
+            " L.frontExpiry(r, at('2026-11-29T23:30:00')).expiry, L.frontExpiry({expiries: []}, 0)]))")
+    out = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout)
+    assert out == ["2026-12-08", "2026-12-01", "2026-12-01", None]          # Sunday night: Tuesday is still two days out
