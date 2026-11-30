@@ -108,3 +108,24 @@ def run(site: Path, now: pd.Timestamp | None = None, gift=None, closes=None) -> 
     for line in snap["lines"]:
         print(" ", line)
     return snap
+
+
+def keep(old: Path, site: Path, now: pd.Timestamp | None = None) -> bool:
+    """Carry today's pre-market brief into a freshly built site. The brief is written straight to the published site by the morning job
+    (marketlens-premarket.yml), so a full rebuild during the day would otherwise wipe it. Only a brief stamped today (IST) is kept, and
+    never over one the new build made itself. Returns whether it was kept."""
+    now = now or pd.Timestamp.now(tz=IST)
+    old, dest = Path(old), Path(site) / "data" / "premarket.json"
+    if dest.exists() or not old.exists():
+        return False
+    try:
+        snap = json.loads(old.read_text())
+    except (OSError, ValueError):
+        return False
+    today = now.tz_convert(IST).strftime("%Y-%m-%d")
+    if not isinstance(snap, dict) or not str(snap.get("asof", "")).startswith(today):
+        return False
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(old.read_text())
+    print(f"kept today's pre-market brief ({snap['asof']})")
+    return True

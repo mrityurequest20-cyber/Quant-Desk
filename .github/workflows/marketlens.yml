@@ -99,4 +99,8 @@ jobs:
       - name: Assemble and publish the site
         run: |
           python -m marketlens site --data _lensdata --out _lens
+          # the morning's pre-market brief is written straight to the site by marketlens-premarket.yml, so a rebuild during the day must carry
+          # today's over, or it wipes it (30 Nov 2026: a 10:19 IST rebuild erased the 09:11 brief); yesterday's is left behind, as before
+          git fetch --depth 1 origin marketlens-site 2>/dev/null && git show FETCH_HEAD:data/premarket.json > _premarket.json 2>/dev/null || true
+          python -m marketlens keep-premarket --old _premarket.json --site _lens
           deploy/push-dir.sh _lens marketlens-site "MarketLens data $(date +%F)"
