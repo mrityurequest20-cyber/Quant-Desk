@@ -48,7 +48,7 @@ def _group_stats(g: pd.DataFrame) -> dict | None:
     if len(z) < MIN_N:
         return None
     a = (g["ar"].dropna().abs() * 100)
-    out = {"n": int(len(z)), "big": _r((z.abs() > EL.BIG_Z).mean(), 3),
+    out = {"n": int(len(z)), "big": _r((z.abs() > EL.BIG_Z).mean(), 3), "chance": _r(EL.chance_of(g), 3),
            "move_med": _r(a.median(), 2) if len(a) else None, "move_p80": _r(a.quantile(0.8), 2) if len(a) else None}
     vp = g["vs_priced"].dropna() if "vs_priced" in g else pd.Series(dtype=float)
     if len(vp) >= MIN_N:
@@ -67,10 +67,13 @@ def _group_stats(g: pd.DataFrame) -> dict | None:
         out["follow"] = _r((np.sign(d5["drift5"]) == np.sign(d5["ar"])).mean(), 3)
     zz = g["z"].dropna()                                          # what could happen on the day: the outcome split
     out["day"] = {"big_up": _r((zz > EL.BIG_Z).mean(), 3), "big_down": _r((zz < -EL.BIG_Z).mean(), 3),
-                  "small": _r((zz.abs() <= EL.BIG_Z).mean(), 3), "up": _r((g["ar"].dropna() > 0).mean(), 3) if g["ar"].notna().any() else None}
+                  "small": _r((zz.abs() <= EL.BIG_Z).mean(), 3), "up": _r((g["ar"].dropna() > 0).mean(), 3) if g["ar"].notna().any() else None,
+                  "up_base": _r(g["up_base"].mean(), 3) if "up_base" in g and g["up_base"].notna().sum() >= MIN_N else None}
     f5 = g["drift5"].dropna() if "drift5" in g else pd.Series(dtype=float)
     if len(f5) >= MIN_N:                                          # and from the day after: no headline can describe this in advance
-        out["next5"] = {"n": int(len(f5)), "up": _r((f5 > 0).mean(), 3), "med": _r(f5.median() * 100, 2),
+        b5 = g.loc[f5.index, "up5_base"].dropna() if "up5_base" in g else pd.Series(dtype=float)
+        out["next5"] = {"n": int(len(f5)), "up": _r((f5 > 0).mean(), 3), "up_base": _r(b5.mean(), 3) if len(b5) >= MIN_N else None,
+                        "med": _r(f5.median() * 100, 2),
                         "p20": _r(f5.quantile(0.2) * 100, 2), "p80": _r(f5.quantile(0.8) * 100, 2)}
     out["direction"] = None
     out["direction_tests"] = _direction_tests(g)

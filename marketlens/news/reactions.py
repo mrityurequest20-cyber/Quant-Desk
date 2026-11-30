@@ -5,12 +5,14 @@ For every (story, instrument) pair: map the story to the first price that could 
   * ret       the instrument's log return over the reaction window
   * ar        the abnormal return: ret less beta x NIFTY's return over the same window (indices: ret itself)
   * z         ar in units of the instrument's own typical move (the 60-session std of daily abnormal returns)
-  * vs_priced |ret| against the move options priced at the last close before the story (front ATM IV x sqrt(calendar
-              days / 365), the clock the IV itself is read on: a weekend is priced)
+  * vs_priced |ret| against the move options priced at the last close before the story: the front ATM IV on the
+              trading clock (engine/vol.py) over the window's units (a weekday session 1, a weekend day 0.2)
   * d_iv      the change in front ATM IV over the window (vol points), and d_iv_z against its typical change
   * d_rr      the change in the 25-delta risk reversal (skew)
   * oi_chg    the change in futures open interest, and the build-up it makes with the price (long / short build-up,
               short covering, long unwinding)
+  * chance    the instrument's own share of windows this long with |z| > 1.5, on any day before this one
+  * up_base, up5_base  its usual share of rising days and five-session windows, before this one
   * drift5    the abnormal return over the next five sessions after the window: does the move continue or fade?
 
 Timing (IST): a story with an exact time before 09:15 on a session day reacts in that session; between 09:15 and 15:30
@@ -26,8 +28,12 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from ..engine.vol import busy_days, session_move
+
 OPEN, CLOSE = (9, 15), (15, 30)
 TYPICAL = 60
+BIG_Z = 1.5                       # as eventlib.BIG_Z
+CHANCE_MIN = 120                  # sessions of history before an instrument's own chance rate is used
 
 
 def window(ts: pd.Timestamp, quality: str, sessions: pd.DatetimeIndex) -> tuple[int, int, bool] | None:
@@ -66,6 +72,20 @@ def prepare(panel: pd.DataFrame, nifty: pd.Series | None, is_index: bool) -> pd.
         p["beta"] = p["beta_n"].clip(0, 3).fillna(1.0) if "beta_n" in p else 1.0
         ar1 = r - p["beta"].shift(1).fillna(1.0) * rn
     p["ar_sd"] = ar1.rolling(TYPICAL, min_periods=30).std().shift(1)
+    # the instrument's own chance of a "big" window (|z| > BIG_Z) on any day, news or not, from its past only: real
+    # returns are fat-tailed and their volatility clusters, so the normal curve's 13.4% is not every instrument's rate
+    for k in (1, 2):
+        zk = ar1.rolling(k).sum() / (p["ar_sd"].shift(k - 1) * np.sqrt(k))
+        hit = (zk.abs() > BIG_Z).astype(float).where(zk.notna())
+        p[f"chance_{k}"] = hit.expanding(min_periods=CHANCE_MIN).mean().shift(1)
+    # and its usual share of rises, the base a "rose after the news" share is read against: an index's raw return
+    # carries the market's own drift (NIFTY rose in about 55% of five-session windows), so a share above one half
+    # after a kind of news is mostly the base rate. Five-session windows ending by the day are known that day.
+    fwd = np.log(p["close"]).diff().rolling(5).sum() if (is_index or nifty is None) else ar1.rolling(5).sum()
+    up5 = (fwd > 0).astype(float).where(fwd.notna() & (fwd != 0))
+    p["up5_base"] = up5.expanding(min_periods=CHANCE_MIN).mean()
+    up1 = (ar1 > 0).astype(float).where(ar1.notna() & (ar1 != 0))
+    p["up1_base"] = up1.expanding(min_periods=CHANCE_MIN).mean().shift(1)
     if "iv_front" in p:
         p["div_sd"] = p["iv_front"].diff().rolling(TYPICAL, min_periods=30).std().shift(1)
     return p
@@ -91,11 +111,18 @@ def react(p: pd.DataFrame, nifty: pd.Series | None, ts, quality: str, is_index: 
     out["ar"] = ar
     sd = p["ar_sd"].iat[b]
     out["z"] = float(ar / (sd * np.sqrt(n))) if ar is not None and np.isfinite(sd) and sd > 0 else None
+    ch = p[f"chance_{n}"].iat[b] if f"chance_{n}" in p else np.nan
+    if np.isfinite(ch):
+        out["chance"] = float(ch)
+    for col, key in (("up1_base", "up_base"), ("up5_base", "up5_base")):
+        v = p[col].iat[b] if col in p else np.nan
+        if np.isfinite(v):
+            out[key] = float(v)
     iv0 = p["iv_front"].iat[b] if "iv_front" in p else np.nan
     if np.isfinite(iv0) and iv0 > 0:
         out["iv0"] = float(iv0)
-        cal = max((s[e] - s[b]).days, 1)                             # the IV is on calendar time (vol.py: T = days / 365),
-        out["vs_priced"] = float(abs(ret) / (iv0 * np.sqrt(cal / 365)))  # so a Friday-to-Monday window prices three days, not one
+        units = float(busy_days(s[b], s[e])[0])                    # the front IV is on the trading clock (vol.py): a weekday
+        out["vs_priced"] = float(abs(ret) / session_move(iv0, units))  # session is 1, a weekend day WEEKEND_W
         iv1 = p["iv_front"].iat[e]
         if np.isfinite(iv1):
             out["d_iv"] = float(iv1 - iv0)

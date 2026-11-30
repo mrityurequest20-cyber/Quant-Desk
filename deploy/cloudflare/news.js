@@ -67,13 +67,13 @@ const fin = (x, lo, hi) => num(x, lo, hi);
 const r4 = (x, lo, hi) => { const v = fin(x, lo, hi); return v === null ? null : Math.round(v * 10000) / 10000; };
 const pick = (o, spec) => { const out = {}; for (const [k, [lo, hi]] of Object.entries(spec)) { const v = r4(o[k], lo, hi); if (v !== null) out[k] = v; } return out; };
 const SCOPES = ["this instrument", "all stocks pooled", "this instrument, read the same way", "all stocks, read the same way"];
-const ONSPEC = { n: [1, 1e6], big: [0, 1], move_med: [0, 100], move_p80: [0, 100], beat_priced: [0, 1], vs_priced: [0, 50], d_iv: [-1, 1], d_rr: [-1, 1], follow: [0, 1], p_big: [0, 1] };
+const ONSPEC = { n: [1, 1e6], big: [0, 1], chance: [0, 1], move_med: [0, 100], move_p80: [0, 100], beat_priced: [0, 1], vs_priced: [0, 50], d_iv: [-1, 1], d_rr: [-1, 1], follow: [0, 1], p_big: [0, 1] };
 function cleanOn(t) {
 	if (!t || typeof t !== "object" || Array.isArray(t) || !isStr(t.symbol) || !SYMBOL.test(t.symbol)) return null;
 	const o = { symbol: t.symbol, view: ["up", "down", "unclear"].includes(t.view) ? t.view : "unclear", scope: SCOPES.includes(t.scope) ? t.scope : "", ...pick(t, ONSPEC) };
-	if (t.day && typeof t.day === "object" && !Array.isArray(t.day)) { const d = pick(t.day, { big_up: [0, 1], big_down: [0, 1], small: [0, 1], up: [0, 1] }); if (Object.keys(d).length) o.day = d; }
+	if (t.day && typeof t.day === "object" && !Array.isArray(t.day)) { const d = pick(t.day, { big_up: [0, 1], big_down: [0, 1], small: [0, 1], up: [0, 1], up_base: [0, 1] }); if (Object.keys(d).length) o.day = d; }
 	if (t.next5 && typeof t.next5 === "object" && !Array.isArray(t.next5)) {
-		const n5 = pick(t.next5, { n: [1, 1e6], up: [0, 1], med: [-100, 100], p20: [-100, 100], p80: [-100, 100] });
+		const n5 = pick(t.next5, { n: [1, 1e6], up: [0, 1], up_base: [0, 1], med: [-100, 100], p20: [-100, 100], p80: [-100, 100] });
 		if ("n" in n5 && "up" in n5) o.next5 = n5;
 	}
 	if (t.flows && typeof t.flows === "object" && ["long build-up", "short covering", "short build-up", "long unwinding"].includes(t.flows.most)) {

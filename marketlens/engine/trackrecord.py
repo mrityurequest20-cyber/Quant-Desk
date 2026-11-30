@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 SPLIT = pd.Timestamp("2024-07-01")
+NULL_TOL = 0.05          # a "no signal" / "priced right" claim holds only if its 95% interval stays within 5 points of the base
 YEAR = 252
 
 
@@ -60,6 +61,23 @@ def _share_test(hits: int, n: int, base: float, h: int = 1, dates: int | None = 
         return None
     ne = max(min(n, dates if dates else n) / max(h, 1), 1)
     return (hits / n - base) / math.sqrt(base * (1 - base) / ne)
+
+
+def _null_verdict(share: float | None, base: float, n: int, h: int, dates: int, tol: float, off: tuple[str, str]) -> tuple[str, float | None, float | None]:
+    """For a claim that something does NOT happen (no signal, priced right), failing to find a difference is not
+    proof: a small or noisy sample fails to find one too. The claim holds only when the whole 95% interval of the
+    share lies within tol of the base (an equivalence test); a clear difference beyond tol is the opposite; anything
+    else is too noisy to tell. Returns (verdict, z, half-width of the interval). off: the words for below / above."""
+    if share is None or n < 30 or not 0 < base < 1:
+        return "too few cases", None, None
+    ne = max(min(n, dates or n) / max(h, 1), 1)
+    se = math.sqrt(base * (1 - base) / ne)
+    z, half, d = (share - base) / se, 1.96 * se, share - base
+    if abs(d) + half <= tol:
+        return "holds", z, half
+    if abs(z) > 1.96 and abs(d) > tol:
+        return (off[0] if d < 0 else off[1]), z, half
+    return "too noisy to tell", z, half
 
 
 def _nd(f: pd.DataFrame) -> int:
@@ -140,23 +158,20 @@ def study(panels: dict[str, pd.DataFrame], since: pd.Timestamp = SPLIT) -> dict:
     m = F.dropna(subset=["iv30", "r5"])
     sd5 = m.iv30 * math.sqrt(7 / 365)
     inside = float((m.r5.abs() <= sd5).mean()) if len(m) else None
-    z5 = _share_test(round(inside * len(m)), len(m), 0.6827, 5, _nd(m)) if inside is not None else None
+    v5, z5, h5 = _null_verdict(inside, 0.6827, len(m), 5, _nd(m), NULL_TOL, ("wider than priced", "narrower than priced"))
     out.append({"id": "move", "reading": "The expected move (one standard deviation from IV)",
                 "test": "the next five sessions stay inside ±1 sd about 68% of the time", "n": int(len(m)), "share": inside, "base": 0.6827,
-                "z": z5, "unit": "share",
-                "verdict": "too few cases" if z5 is None else "holds" if abs(z5) <= 1.96 or abs(inside - 0.6827) < 0.03 else
-                ("wider than priced" if inside < 0.6827 else "narrower than priced"),
-                "base_label": "a fair price"})
+                "z": z5, "pm": h5, "tol": NULL_TOL, "unit": "share", "verdict": v5, "base_label": "a fair price"})
 
     # 6. "a high PCR is crowding, not a signal": the top tenth of PCR says nothing about the next five sessions
     pc = F.dropna(subset=["pcr_p", "r5"])
     base_up = float((pc.r5 > 0).mean()) if len(pc) else None
     for lab, sel, txt in (("pcr_hi", pc[pc.pcr_p >= 0.9], "PCR in the top tenth of its year"), ("pcr_lo", pc[pc.pcr_p <= 0.1], "PCR in the bottom tenth of its year")):
         share = float((sel.r5 > 0).mean()) if len(sel) else None
-        z = _share_test(round(share * len(sel)), len(sel), base_up, 5, _nd(sel)) if share is not None else None
+        v, z, hw = _null_verdict(share, base_up, len(sel), 5, _nd(sel), NULL_TOL, ("does not hold", "does not hold")) if base_up else ("too few cases", None, None)
         out.append({"id": lab, "reading": "\"PCR is crowding, not a signal\"", "test": f"{txt}: the next five sessions rise",
-                    "n": int(len(sel)), "share": share, "base": base_up, "z": z, "unit": "share", "base_label": "all days",
-                    "verdict": "too few cases" if z is None else "holds" if abs(z) <= 1.96 else "does not hold"})
+                    "n": int(len(sel)), "share": share, "base": base_up, "z": z, "pm": hw, "tol": NULL_TOL, "unit": "share", "base_label": "all days",
+                    "verdict": v})
 
     return {"claims": out, "since": str(since.date()), "instruments": int(F.sym.nunique()),
             "first": str(F.index.min().date()), "last": str(F.index.max().date())}

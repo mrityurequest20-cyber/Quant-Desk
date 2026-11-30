@@ -24,6 +24,8 @@ import math
 import numpy as np
 import pandas as pd
 
+from .vol import session_move
+
 SPLIT = pd.Timestamp("2024-07-01")
 GAP_FACTORS = [("es", "S&P 500 futures overnight"), ("usvix", "CBOE VIX change (pts)"), ("dxy", "US dollar index")]
 BIG_GAP = 0.0075                                  # a gap this size or more is a "big" gap for the fill statistics
@@ -54,7 +56,7 @@ def features(nf: pd.DataFrame, panel: pd.DataFrame, glob: pd.DataFrame, poi: pd.
             d[nm] = _us_bar_before(gl[tk], d.index, diff)
     L = lambda s: s.reindex(d.index).shift(1)
     if panel is not None and len(panel):
-        d["exp_move"] = L(panel["iv_front"] / math.sqrt(252))
+        d["exp_move"] = L(session_move(panel["iv_front"]))           # one session's priced move on the trading clock
         d["ivrv"] = L(panel["iv30"] - panel["rv21"])
         d["pcr_z"] = L((panel["pcr_oi"] - panel["pcr_oi"].rolling(60).mean()) / panel["pcr_oi"].rolling(60).std())
         d["basis"] = L(panel["basis"])

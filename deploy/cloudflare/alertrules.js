@@ -65,12 +65,12 @@
         if (r.spot === null) continue;
         const front = r.expiries.find((e) => e.ok) || null;
         if (R.iv_extreme.on && front && (isIdx || R.iv_extreme.scope === "all")) {
-          const p = L.pctVsHistory(front.atm_iv, b.iv_front);
+          const p = L.pctVsHistory(L.tradingIV(front.atm_iv, nowMs, front.expiry), b.iv_front);   // the history is on the trading clock
           if (p !== null && p >= R.iv_extreme.hi) add("iv_extreme", sym, "hi", `${sym} options at a one-year high`, `${sym} front-expiry IV ${pct(front.atm_iv)}: ${ord(p)} percentile of the past year (${front.expiry}).`);
           if (p !== null && p <= R.iv_extreme.lo) add("iv_extreme", sym, "lo", `${sym} options at a one-year low`, `${sym} front-expiry IV ${pct(front.atm_iv)}: ${ord(p)} percentile of the past year (${front.expiry}).`);
         }
         if (R.big_move.on && front && r.spotChg !== null && (isIdx || R.big_move.scope === "all")) {
-          const day1 = front.atm_iv / Math.sqrt(252);
+          const day1 = L.sessionMove(L.tradingIV(front.atm_iv, nowMs, front.expiry));               // one session on the trading clock
           if (Math.abs(r.spotChg) >= R.big_move.mult * day1) add("big_move", sym, r.spotChg > 0 ? "up" : "down", `${sym} ${r.spotChg > 0 ? "+" : ""}${pct(r.spotChg, 2)} today`,
             `${sym} has moved ${(Math.abs(r.spotChg) / day1).toFixed(1)}x the one-day move its options price (${pct(day1, 2)} at ${pct(front.atm_iv)} IV).`, "P2");
         }

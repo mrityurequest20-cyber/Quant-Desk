@@ -289,7 +289,8 @@ def analyse(wh: Warehouse, inst: U.Instrument, vix: pd.Series, ev_cal: pd.DataFr
     df = pd.DataFrame(index=close.index)
     df["close"] = close
     df["iv30"] = iv30
-    df["iv_front"] = fr["atm_iv"]
+    # the front expiry's IV on the trading clock (vol.py): no Friday dip and Monday jump from the weekend in its T
+    df["iv_front"] = pd.Series(V.trading_iv(fr["atm_iv"], fr.index, fr["expiry"]), index=fr.index) if len(fr) else fr["atm_iv"]
     df["iv60"], df["iv90"] = iv60, iv90
     df["term_60_30"] = df["iv60"] - df["iv30"]
     for k, v in by_month.items():
@@ -711,7 +712,7 @@ def live_base(d: dict) -> dict:
         "rv21": next((x for x in reversed(ser.get("rv21") or []) if x is not None), None),
         "carry": [x for x in (ser.get("carry") or [])[-252:] if x is not None],
         # the gamma map's participant weights (indices) and its close-of-day net and flip, for the live comparison
-        "gamma": ({k: (d.get("gamma") or {}).get(k) for k in ("weights", "net_total", "flip", "call_total", "put_total")}
+        "gamma": ({k: (d.get("gamma") or {}).get(k) for k in ("weights", "net_total", "flip", "call_total", "put_total", "margin", "balanced")}
                   if d.get("gamma") else None),
         "oi": [{"expiry": p["expiry"], "strikes": p["strikes"], "call_oi": p["call_oi"], "put_oi": p["put_oi"]}
                for p in d.get("oi_profile", [])[:2]],
@@ -876,7 +877,7 @@ def premarket_block(wh, data: dict, overview: dict, out: Path, say=print) -> Non
         fl = (overview.get("flows") or {}).get("FII") or {}
         iv_front = float(panel["iv_front"].dropna().iloc[-1]) if panel["iv_front"].notna().any() else None
         ctx = {"date": str(asof.date()), "next_session": str(nxt), "close": m.get("spot"),
-               "exp_move": iv_front / math.sqrt(252) if iv_front else None,
+               "exp_move": float(V.session_move(iv_front)) if iv_front else None,
                "vix_rank": (overview.get("vix") or {}).get("p1y"),
                "ivrv": (m["iv30"] - m["rv21"]) if m.get("iv30") is not None and m.get("rv21") is not None else None,
                "events": events,
@@ -885,7 +886,7 @@ def premarket_block(wh, data: dict, overview: dict, out: Path, say=print) -> Non
                    fl.get("last") is not None and {"label": "FII cash, last session", "value": f"{'bought' if fl['last'] >= 0 else 'sold'} ₹{abs(fl['last']):,.0f} cr", "note": f"20 sessions: {'net bought' if fl.get('sum20', 0) >= 0 else 'net sold'} ₹{abs(fl.get('sum20', 0)):,.0f} cr"},
                    m.get("pcr") is not None and {"label": "Put-call ratio (open interest)", "value": f"{m['pcr']:.2f}", "note": f"{_ord(m.get('pcr_p') or 0)} percentile of its year"},
                    ex.get("call_wall") and {"label": f"Walls for the {ex.get('expiry')} expiry", "value": f"puts {ex['put_wall']:,.0f} · calls {ex['call_wall']:,.0f}", "note": f"max pain {ex.get('max_pain', 0):,.0f}"},
-                   gm.get("net_total") is not None and {"label": "Hedgers' gamma", "value": "long (calming)" if gm["net_total"] >= 0 else "short (amplifying)", "note": f"flips near {gm['flip']:,.0f}" if gm.get("flip") else "no flip within ±5%"},
+                   gm.get("net_total") is not None and {"label": "Hedgers' gamma", "value": "near balance (sign unreliable)" if gm.get("balanced") else "long (calming)" if gm["net_total"] >= 0 else "short (amplifying)", "note": f"flips near {gm['flip']:,.0f}" if gm.get("flip") else "no flip within ±5%"},
                    m.get("buildup") and {"label": "NIFTY futures, last session", "value": str(m["buildup"]), "note": ""},
                ] if x]}
         (out / "premarket_model.json").write_text(json.dumps(clean({"model": model, "ctx": ctx}), separators=(",", ":")))

@@ -1,3 +1,4 @@
+import pytest
 """The event library (news/eventlib.py): one event per kind, instrument and day; macro news without a named instrument is
 NIFTY's; a kind of news that is followed by big moves is found, one that is not is not; IV crush and the view score."""
 import json
@@ -138,3 +139,15 @@ def test_a_deep_students_own_sure_verdict_decides_and_the_linear_conf_rule_stays
     lb["sure"] = [True, False, None, None]
     ev = EL.events(st, lb, {"RELIANCE"})
     assert sorted(ev["id"]) == ["s1", "s4"]
+
+
+def test_a_group_is_judged_against_its_own_instruments_chance_not_the_normal_curves():
+    """20% big moves on instruments that move big 20% of ordinary days is nothing; on instruments at 8% it is."""
+    import numpy as np
+    import pandas as pd
+    z = np.array([2.0] * 20 + [0.1] * 80)
+    g = pd.DataFrame({"z": z, "ar": z / 100, "drift5": 0.0, "vs_priced": 1.0, "base": "2025-01-01", "chance": 0.20, "scheduled": False})
+    lo = g.assign(chance=0.08)
+    assert EL._stats(g)["chance"] == pytest.approx(0.20) and EL._stats(g)["p"] > 0.4
+    assert EL._stats(lo)["p"] < 0.001
+    assert EL.chance_of(g.drop(columns="chance")) == EL.CHANCE                       # no rate carried: the normal curve

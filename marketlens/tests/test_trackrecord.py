@@ -36,14 +36,14 @@ def test_a_built_in_volatility_premium_is_found_and_its_absence_is_not():
 
 def test_pcr_reads_as_no_signal_on_noise_and_as_a_signal_when_one_is_planted():
     noise = claims(TR.study({f"S{i}": panel(seed=i) for i in range(6)}, since=pd.Timestamp("2022-01-03")))
-    assert noise["pcr_hi"]["verdict"] in ("holds", "too few cases")          # "PCR is not a signal" holds on noise
+    assert noise["pcr_hi"]["verdict"] in ("holds", "too noisy to tell", "too few cases")   # never "does not hold" on noise
     planted = claims(TR.study({f"S{i}": panel(seed=i, pcr_edge=0.03) for i in range(6)}, since=pd.Timestamp("2022-01-03")))
     assert planted["pcr_hi"]["verdict"] == "does not hold" and planted["pcr_hi"]["share"] > noise["pcr_hi"]["share"]
 
 
 def test_the_expected_move_is_calibrated_when_iv_is_the_true_vol():
     c = claims(TR.study({f"S{i}": panel(seed=i, iv_premium=0.0) for i in range(8)}, since=pd.Timestamp("2022-01-03")))["move"]
-    assert abs(c["share"] - 0.6827) < 0.06 and c["verdict"] == "holds"
+    assert abs(c["share"] - 0.6827) < 0.06 and c["verdict"] in ("holds", "too noisy to tell")   # never "wider/narrower"
 
 
 def test_no_look_ahead_in_the_trailing_percentile():
@@ -64,3 +64,13 @@ def test_instruments_pooled_on_the_same_dates_count_as_the_dates_not_the_rows():
     capped = TR._share_test(12000, 20000, 0.5, 1, dates=100)
     alone = TR._share_test(60, 100, 0.5, 1)
     assert abs(capped - alone) < 1e-9 and many > 10 * capped
+
+
+def test_a_no_signal_claim_holds_only_when_the_sample_can_show_it():
+    """Failing to find a difference is not proof of none: the same share is "too noisy to tell" on a small sample and
+    "holds" on a large one; a clear difference beyond the tolerance is the opposite of the claim."""
+    small = TR._null_verdict(0.52, 0.5, 200, 1, 200, 0.05, ("lo", "hi"))
+    large = TR._null_verdict(0.52, 0.5, 20000, 1, 20000, 0.05, ("lo", "hi"))
+    off = TR._null_verdict(0.62, 0.5, 20000, 1, 20000, 0.05, ("lo", "hi"))
+    pooled = TR._null_verdict(0.52, 0.5, 20000, 1, 100, 0.05, ("lo", "hi"))         # 200 stocks on 100 dates
+    assert small[0] == "too noisy to tell" and large[0] == "holds" and off[0] == "hi" and pooled[0] == "too noisy to tell"

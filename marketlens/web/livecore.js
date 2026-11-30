@@ -54,6 +54,27 @@
   // ---- time: years to an expiry's 15:30 IST close, from now (ms) ----
   function expiryDate(dd, mon, yy) { return `20${yy}-${String(MON[mon] + 1).padStart(2, "0")}-${dd}`; }
   function istDate(ms) { return new Date(ms + 5.5 * 3600e3).toISOString().slice(0, 10); }
+  // ---- the trading clock (engine/vol.py): weekdays 1, other days WEEKEND_W; the year is BYEAR units ----
+  // Live option IVs are read on calendar time like the exchange quotes them; the end-of-day history of the front
+  // expiry's IV (iv_front) is on the trading clock, so a live front IV is restated the same way before it is compared.
+  const WEEKEND_W = 0.2, BYEAR = 261 + WEEKEND_W * 104;
+  function clockDays(nowMs, expiry, hhmm = "15:30") {           // [calendar days, trading-clock units] from now to expiry's close
+    const end = Date.parse(expiry + "T" + hhmm + ":00+05:30");
+    let cal = 0, units = 0, t = nowMs;
+    for (let d = new Date(Date.parse(istDate(nowMs) + "T" + hhmm + ":00+05:30")); d.getTime() <= end + 1; d = new Date(d.getTime() + 86400e3)) {
+      const close = d.getTime();
+      if (close <= t) continue;
+      const frac = Math.min((close - t) / 86400e3, 1), dow = new Date(close + 5.5 * 3600e3).getUTCDay();
+      cal += frac; units += frac * (dow === 0 || dow === 6 ? WEEKEND_W : 1); t = close;
+    }
+    return [cal, units];
+  }
+  function tradingIV(iv, nowMs, expiry, hhmm = "15:30") {
+    if (!Number.isFinite(iv)) return iv;
+    const [cal, units] = clockDays(nowMs, expiry, hhmm);
+    return cal > 0 && units > 0 ? iv * Math.sqrt((cal / 365) / (units / BYEAR)) : iv;
+  }
+  function sessionMove(ivTrading, units = 1) { return ivTrading * Math.sqrt(units / BYEAR); }
   // ---- MCX's close: 23:30 IST while the US keeps daylight saving, 23:55 while it does not (MCX follows the US session) ----
   function usDst(ms) {                                          // US daylight saving: 2nd Sunday of March 07:00 UTC to 1st Sunday of November 06:00 UTC
     const y = new Date(ms).getUTCFullYear();
@@ -353,6 +374,9 @@
       out.profile = { price, net };
       out.net_total = net[20];
       out.flip = flipOf(price, net, spot);
+      const gross = Math.abs(w.calls) * callTot + Math.abs(w.puts) * putTot;     // as engine/gamma.py: a net under a fifth
+      out.margin = gross > 0 ? Math.abs(net[20]) / gross : null;                  // of the gross is near balance
+      out.balanced = out.margin !== null && out.margin < 0.2;
     }
     return out;
   }
@@ -502,7 +526,7 @@
     return out.sort((x, y) => x.t - y.t);
   }
 
-  const api = { POS_COLS, positioning, posRow, posObj, posEvents, buildup, maxPain, optName, intraday, gammaMap, b76Gamma, readSet, futuresMonths, constantMaturity, walls, istDate, b76, impliedVol, ndtri, readExpiry, readUnderlying, chains, yearsTo, mcxCloseHHMM, usDst, pctVsHistory, oiVsClose, futuresToday, OPT };
+  const api = { POS_COLS, positioning, posRow, posObj, posEvents, buildup, maxPain, optName, intraday, gammaMap, b76Gamma, readSet, futuresMonths, constantMaturity, walls, istDate, b76, impliedVol, ndtri, readExpiry, readUnderlying, chains, yearsTo, mcxCloseHHMM, usDst, clockDays, tradingIV, sessionMove, BYEAR, pctVsHistory, oiVsClose, futuresToday, OPT };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.LiveCore = root.LiveCore || api;          // also global when loaded as CommonJS (Node), as the Worker's modules read it
 })(typeof window !== "undefined" ? window : globalThis);

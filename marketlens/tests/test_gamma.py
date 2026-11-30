@@ -96,6 +96,7 @@ def test_live_gamma_map_matches_end_of_day():
     assert np.allclose(js["call"], py["call"], atol=1e-4) and np.allclose(js["net"], py["net"], atol=1e-4)
     assert np.allclose(js["profile"]["net"], py["profile"]["net"], atol=1e-4)
     assert (js["flip"] is None and py["flip"] is None) or js["flip"] == pytest.approx(py["flip"], rel=1e-4)
+    assert js["margin"] == pytest.approx(py["margin"], abs=2e-3) and js["balanced"] == py["balanced"]
 
 
 def test_regime_study_normalises_by_the_priced_move():
@@ -107,3 +108,15 @@ def test_regime_study_normalises_by_the_priced_move():
     s = G.regime_study(pd.DataFrame({"gamma_net": net}), ret, iv, n_perm=200)
     assert s["raw_neg"] > 3 * s["raw_pos"]                                 # raw: short gamma looks 4x wilder
     assert s["z_neg"] == pytest.approx(s["z_pos"]) and s["p"] > 0.2        # per unit of priced move: no difference
+
+
+def test_a_net_that_is_a_small_part_of_the_gross_is_called_near_balance():
+    """The hedgers' shares are one figure for all index options: a net that nearly cancels could take either sign once
+    the real strikes and expiries were known, so it is labelled near balance instead of long or short."""
+    day = pd.Timestamp("2026-11-26")
+    df = _chain(day, 1000.0, {pd.Timestamp("2026-12-03"): 0.2})
+    df.loc[df["kind"] != "FUT", "oi"] = 5000.0
+    lop = _map(df, day, 1000.0, {"calls": 0.3, "puts": 0.3, "date": "x"})           # long both: all of the gross
+    assert lop["margin"] == pytest.approx(1.0, abs=1e-6) and lop["balanced"] is False
+    even = _map(df, day, 1000.0, {"calls": 0.3, "puts": -0.3, "date": "x"})         # calls and puts nearly cancel
+    assert even["margin"] < 0.2 and even["balanced"] is True

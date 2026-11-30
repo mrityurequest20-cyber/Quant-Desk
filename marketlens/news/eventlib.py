@@ -4,7 +4,8 @@ audit where it exists, and the free student for everything after) say WHAT a sto
 
 For each kind of event on each instrument (and pooled over the stocks):
   n            events (one per kind, instrument and day: forty headlines about one RBI decision are one event)
-  big          the share of events followed by an abnormal move over 1.5 typical days (|z| > 1.5); by chance about 13%
+  big          the share of events followed by an abnormal move over 1.5 typical days (|z| > 1.5); chance is the
+               events' own instruments' rate on any day before (reactions.py), about 13% under a normal curve
   vs_priced    the median size of the move against what options had priced for it (1.0 = exactly as priced)
   d_iv         the median change in front-month IV over the window (vol points)
   up           the share of events after which the instrument beat its usual (abnormal return > 0)
@@ -48,10 +49,11 @@ FDR_Q = 0.05
 SCHEDULED_SHARE = 0.6           # a kind is called scheduled when at least this share of its events were labelled so
 
 
-def _p_above_chance(big: float, n: int) -> float:
-    """One-sided p that a share this high of big moves arises by chance (normal approximation to the binomial)."""
-    se = math.sqrt(CHANCE * (1 - CHANCE) / n)
-    z = (big - CHANCE) / se
+def _p_above_chance(big: float, n: int, base: float = CHANCE) -> float:
+    """One-sided p that a share this high of big moves arises by chance (normal approximation to the binomial); base:
+    the chance rate of the events' own instruments (chance_of), else the normal curve's."""
+    se = math.sqrt(base * (1 - base) / n)
+    z = (big - base) / se
     return 0.5 * math.erfc(z / math.sqrt(2))
 
 
@@ -138,6 +140,13 @@ def events(stories: pd.DataFrame, labels: pd.DataFrame, symbols: set[str]) -> pd
     return ev.drop(columns=["rank", "ts_exact"]).sort_values("ts").reset_index(drop=True)
 
 
+def chance_of(g: pd.DataFrame) -> float:
+    """The chance of a big move for these events had they been ordinary days: the mean of each event's instrument's
+    own rate before it (reactions.py), or the normal curve's when too few events carry one."""
+    c = g["chance"].dropna() if "chance" in g else pd.Series(dtype=float)
+    return float(c.mean()) if len(c) >= MIN_N and 0 < c.mean() < 1 else CHANCE
+
+
 def _big(g: pd.DataFrame) -> tuple[int, float] | None:
     z = g["z"].dropna()
     return (int(len(z)), float((z.abs() > BIG_Z).mean())) if len(z) >= MIN_N else None
@@ -148,16 +157,17 @@ def _stats(g: pd.DataFrame) -> dict | None:
     if len(z) < MIN_N:
         return None
     big = float((z.abs() > BIG_Z).mean())
-    se = math.sqrt(CHANCE * (1 - CHANCE) / len(z))
+    base = chance_of(g)
+    se = math.sqrt(base * (1 - base) / len(z))
     sched = float(g["scheduled"].fillna(False).astype(bool).mean()) if "scheduled" in g else 0.0
     exact = g[(g["ts_quality"] == "exact") & (g["in_session"] == False)] if {"ts_quality", "in_session"} <= set(g) else g.iloc[:0]  # noqa: E712
     cb = _big(exact)
     ar = g["ar"].dropna()
     d5 = g.dropna(subset=["ar", "drift5"])
     d5 = d5[d5["ar"] != 0]
-    out = {"n": int(len(z)), "big": big, "notable_raw": bool(big - CHANCE > 2 * se), "p": _p_above_chance(big, len(z)),
+    out = {"n": int(len(z)), "big": big, "chance": base, "notable_raw": bool(big - base > 2 * se), "p": _p_above_chance(big, len(z), base),
            "scheduled": sched >= SCHEDULED_SHARE, "sched_share": sched, "exact_n": int(len(exact)),
-           "clean": {"n": cb[0], "big": cb[1], "p": _p_above_chance(cb[1], cb[0])} if cb else None, "up": float((ar > 0).mean()) if len(ar) else None,
+           "clean": {"n": cb[0], "big": cb[1], "p": _p_above_chance(cb[1], cb[0], chance_of(exact))} if cb else None, "up": float((ar > 0).mean()) if len(ar) else None,
            "vs_priced": float(g["vs_priced"].dropna().median()) if g["vs_priced"].notna().any() else None,
            "d_iv": float(g["d_iv"].dropna().median()) if "d_iv" in g and g["d_iv"].notna().any() else None,
            "follow": float((np.sign(d5["drift5"]) == np.sign(d5["ar"])).mean()) if len(d5) >= MIN_N else None,

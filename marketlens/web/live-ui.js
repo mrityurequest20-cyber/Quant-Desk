@@ -232,7 +232,7 @@
     return {
       r, front, spot: r.spot, chg: r.spotChg,
       iv: front ? front.atm_iv : null, ivClose: closeIv ?? null, ivChg: front && Number.isFinite(closeIv) ? front.atm_iv - closeIv : null,
-      ivPct: front ? LiveCore.pctVsHistory(front.atm_iv, base.iv_front) : null,
+      ivPct: front ? LiveCore.pctVsHistory(LiveCore.tradingIV(front.atm_iv, Date.now(), front.expiry), base.iv_front) : null,
       move: front ? front.move : null, rr: front ? front.rr25 ?? null : null, fut, months, gamma, oi, base,
       why: front ? null : (r.expiries[0] && r.expiries[0].why) || (r.spot === null ? "no fresh quote" : "no live options"),
       ...(() => {                                  // 30-day IV the end-of-day way, its percentile, and the premium over
@@ -474,7 +474,7 @@
     const g = x.gamma, gb = x.base.gamma || {};
     const gcard = g && g.strikes.length ? card({ title: "Gamma now, by strike", chip: badge(), hint: "Rs crore of hedging per 1% move · the live strikes", cls: "span2",
       simple: Number.isFinite(g.net_total)
-        ? `The hedgers' net gamma is ${g.net_total >= 0 ? "long" : "short"} at ${f.num(g.net_total)} crore per 1% (${Number.isFinite(gb.net_total) ? f.num(gb.net_total) + " at the close" : "no close figure"}). ${Number.isFinite(g.flip) ? `It flips at about ${f.num(g.flip)}${Number.isFinite(gb.flip) ? ` (${f.num(gb.flip)} at the close)` : ""}.` : "No flip within ±5%."}`
+        ? `The hedgers' net gamma is ${g.balanced ? "near balance (the sign is not reliable)" : g.net_total >= 0 ? "long" : "short"} at ${f.num(g.net_total)} crore per 1% (${Number.isFinite(gb.net_total) ? f.num(gb.net_total) + " at the close" : "no close figure"}). ${Number.isFinite(g.flip) ? `It flips at about ${f.num(g.flip)}${Number.isFinite(gb.flip) ? ` (${f.num(gb.flip)} at the close)` : ""}.` : "No flip within ±5%."}`
         : `Call gamma ${f.num(g.call_total)} and put gamma ${f.num(g.put_total)} crore per 1% on the strikes the feed carries.`,
       analyst: "The close-of-day map reads every listed strike; live reads only the strikes the feed carries (about ±10 for indices, ±3 to ±8 for stocks), so live totals run lower. The hedgers' weights are the last participant file's.",
       body: `<div class="chart" id="liveGamma" style="height:${Math.max(260, g.strikes.length * 14)}px"></div><div class="legend"><span style="--c:${css("--s1")}">Call gamma</span><span style="--c:${css("--s2")}">Put gamma</span></div>` }) : "";

@@ -110,6 +110,26 @@ are never stored.
   history.
 - **Percentiles** compare each day with the days before it.
 
+## Known limits, measured
+
+- **Universe.** The stocks are today's 20 most-traded F&O names, so their history is a survivor's. Measured on the
+  news library (Nov 2026), the bias is not material where it matters: beta-adjusted, these stocks rose on 48.7% of
+  event days and 47.7% of the five sessions after. Index figures are raw returns and carry the market's own drift
+  (NIFTY rose in ~55% of five-session windows after any news), so every "rose after" share is shown beside the
+  instrument's usual share, computed from its own past only.
+- **Clocks.** Option IVs are quoted on calendar time; the front expiry's IV series (`iv_front`) is restated on a
+  trading clock (weekdays 1, weekend days 0.2; `engine/vol.py`), so it has no Friday dip and Monday jump. The live
+  side restates its front IV the same way before comparing it with that history. IV30 stays on calendar time,
+  comparable with India VIX. NSE holidays count as weekdays.
+- **Hedgers' gamma.** NSE publishes the hedging desks' positions as one figure for all index options, not by strike
+  or expiry, so the net gamma's sign is an estimate. When the net is under a fifth of the gross it is labelled near
+  balance and its sign is not read.
+- **Big moves.** "Big" (|z| > 1.5) is judged against each instrument's own rate on any day before the event, not
+  the normal curve's 13.4%: real returns are fat-tailed.
+- **Significance.** Stories on one day, and instruments pooled on the same dates, count once per date. A claim that
+  something does *not* happen holds only if its whole 95% interval stays within 5 points of the base; otherwise it
+  reads "too noisy to tell".
+
 ## Run it
 
 ```

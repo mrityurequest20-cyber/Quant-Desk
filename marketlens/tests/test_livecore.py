@@ -7,3 +7,24 @@ def test_mcx_closes_at_2355_while_the_us_is_off_daylight_saving_and_2330_otherwi
     out = subprocess.run(["node", "-e", f"const L=require({json.dumps(str(js))}); console.log(JSON.stringify(['2026-11-30T18:00:00Z','2026-07-01T18:00:00Z','2026-03-07T18:00:00Z','2026-03-09T18:00:00Z','2026-11-02T05:00:00Z'].map((d) => L.mcxCloseHHMM(Date.parse(d)))))"],
                          capture_output=True, text=True, check=True).stdout
     assert json.loads(out) == ["23:55", "23:30", "23:55", "23:30", "23:55"]
+
+
+def test_the_live_trading_clock_matches_the_end_of_day_one():
+    """A live front IV is restated on the trading clock exactly as the history (engine/vol.py) is, so the live
+    percentile against iv_front compares like with like: Friday close to Tuesday's expiry is 4 calendar days but 2.4
+    trading units, Monday to next Tuesday 8 days and 6.4 units."""
+    import json, subprocess
+    from pathlib import Path
+    import numpy as np
+    import pandas as pd
+    from marketlens.engine import vol as V
+    js = Path(__file__).resolve().parents[1] / "web" / "livecore.js"
+    pairs = [("2026-11-27", "2026-12-01"), ("2026-11-30", "2026-12-08"), ("2026-11-02", "2026-12-02"), ("2026-11-28", "2026-12-01")]
+    code = (f"const L=require({json.dumps(str(js))}); const at=(s)=>Date.parse(s+'T15:30:00+05:30');"
+            f"console.log(JSON.stringify({json.dumps(pairs)}.map(([a,b])=>[L.clockDays(at(a),b), L.tradingIV(0.12,at(a),b)])))")
+    got = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout)
+    for (a, b), (days, iv) in zip(pairs, got):
+        assert abs(days[1] - float(V.busy_days(pd.Timestamp(a), pd.Timestamp(b))[0])) < 1e-9
+        assert abs(iv - float(V.trading_iv([0.12], [pd.Timestamp(a)], [pd.Timestamp(b)])[0])) < 1e-9
+    assert got[0][0] == [4, 2.4] and got[1][0] == [8, 6.4]
+    assert abs(got[0][1] / 0.12 - 1.1344) < 1e-3 and abs(got[2][1] / 0.12 - 1) < 0.03     # the short end moves, a month barely
