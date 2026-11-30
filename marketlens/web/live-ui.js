@@ -221,7 +221,7 @@
   function summary(sym) {
     const base = (L.liveBase || {})[sym], r = L.reads[sym];
     if (!base || !r) return null;
-    const front = r.expiries.find((e) => e.ok);
+    const front = LiveCore.frontExpiry(r, Date.now()) || undefined;          // the front as the close-of-day history defines it
     const closeIv = front ? (base.term.find((c) => c.expiry === front.expiry) || {}).iv : null;
     const fut = LiveCore.futuresToday(r, base.fut ? { fut: base.fut.fut, near_oi: base.fut.near_oi, fut_expiry: base.fut.fut_expiry } : null, today());
     const months = r.months || [];

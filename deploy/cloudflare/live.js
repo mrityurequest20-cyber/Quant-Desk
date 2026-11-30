@@ -15,7 +15,7 @@
 // The latest snapshot is kept in one Durable Object (class LiveBoard, binding LIVE) because a Worker has no memory shared between requests. It is held in memory only.
 // Ages are worked out here, from this Worker's clock when each quote arrived, so a stale feed shows as stale whatever the phone's clock says.
 
-import { KotakPoller, istParts, runCycle, inSession, SPECIAL_SESSIONS } from "./kotak.js";
+import { KotakPoller, istParts, runCycle, inSession, SPECIAL_SESSIONS, nextGap, MIN_GAP_MS } from "./kotak.js";
 import { Series, shardKeys, FLUSH_MS } from "./series.js";
 import { PaperBook, cleanOrder, cleanResult, cleanState, MAX_LAB, MAX_SHADOW } from "./paper.js";
 import { NewsBook } from "./news.js";
@@ -556,10 +556,12 @@ export class LiveBoard {
 	}
 
 	async cycle() {
-		const poller = new KotakPoller({ key: this.env.KOTAK_CONSUMER_KEY, fetchFn: this.fetchFn || undefined, now: this.now, sleepFn: this.sleepFn || undefined });
+		const k = this.k;
+		const poller = new KotakPoller({ key: this.env.KOTAK_CONSUMER_KEY, fetchFn: this.fetchFn || undefined, now: this.now, sleepFn: this.sleepFn || undefined, gapMs: k.gap_ms || MIN_GAP_MS });
 		const r = await runCycle(poller, this.universe, this.cursor);
 		this.cursor = r.next;
-		const k = this.k;
+		k.gap_ms = nextGap(k.gap_ms || MIN_GAP_MS, r.errors.rate || 0);                       // Kotak's real rate, found from its own refusals
+		k.calls_skipped = (k.calls_skipped || 0) + (r.skipped || 0);
 		for (const [name, q] of r.updates) if (!this.put(name, "k", q, true)) k.refused += 1;      // a full board refuses new names: counted, and shown in /live/health
 		k.consecutive_auth = r.errors.auth ? k.consecutive_auth + 1 : 0;
 		k.last_rate = r.errors.rate || 0;
@@ -649,7 +651,7 @@ export class LiveBoard {
 				refused_last_hour: now - this.boardStat.hourFrom < 3600e3 ? this.boardStat.hourRefused : 0 },
 			kite: { n: src.z.n, newest_age_s: src.z.newest === null ? null : round1(src.z.newest) },
 			kotak: { configured: this.kotakConfigured(), status: k.status, n: src.k.n, newest_age_s: src.k.newest === null ? null : round1(src.k.newest), last_ok_age_s: k.last_ok === null ? null : round1((now - k.last_ok) / 1000),
-				cycles: k.cycles, consecutive_auth: k.consecutive_auth, calls_ok: k.calls_ok, calls_failed: k.calls_failed, planned_calls: k.total_calls, errors: k.errors, last_error: k.last_error, refused: k.refused, pruned: k.pruned,
+				cycles: k.cycles, consecutive_auth: k.consecutive_auth, calls_ok: k.calls_ok, calls_failed: k.calls_failed, calls_skipped: k.calls_skipped || 0, gap_ms: k.gap_ms || MIN_GAP_MS, planned_calls: k.total_calls, errors: k.errors, last_error: k.last_error, refused: k.refused, pruned: k.pruned,
 				universe: this.universe ? { asof: this.universe.asof, quotes: this.universe.quotes.length, chains: this.universe.chains.length } : null },
 			both, disagree,
 			sources: Object.fromEntries(Object.entries(src).map(([c, x]) => [c, { name: SOURCES[c] || c, n: x.n, newest_age_s: x.newest === null ? null : round1(x.newest) }])),      // every feed on the board, by code

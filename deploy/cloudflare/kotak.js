@@ -15,6 +15,15 @@ export const BASE = "https://mis.kotaksecurities.com";
 export const BATCH = 25;
 export const MAX_CALLS = 40;           // external requests in one alarm: a Worker's free plan allows 50 subrequests per invocation
 export const MIN_GAP_MS = 45;          // between request starts: 25 a second is Kotak's limit, this is about 22
+export const MAX_GAP_MS = 400;         // the widest the gap grows after rate refusals (2.5 a second)
+// Kotak refuses well below its documented 25 a second at the open (30 Nov 2026: 3,164 of 7,360 calls refused at a steady 22 a
+// second). The relay therefore paces itself, additive-increase / multiplicative-decrease style: a cycle that meets a refusal
+// stops asking (the calls left are skipped, not failed) and the next cycle starts with twice the gap; a clean cycle narrows it
+// by 15%, back towards MIN_GAP_MS. Kotak's real limit is found from its own answers, not assumed.
+export function nextGap(gap, rateErrors) {
+	const g = Number.isFinite(gap) && gap > 0 ? gap : MIN_GAP_MS;
+	return rateErrors > 0 ? Math.min(MAX_GAP_MS, Math.round(g * 2)) : Math.max(MIN_GAP_MS, Math.round(g * 0.85));
+}
 export const PARALLEL = 4;
 const TIMEOUT_MS = 8000;
 export const MON = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
@@ -152,8 +161,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class KotakPoller {
 	// `fetchFn` and `now` are injectable so tests need no network and no clock.
-	constructor({ key, fetchFn, now, sleepFn } = {}) {
+	constructor({ key, fetchFn, now, sleepFn, gapMs } = {}) {
 		this.key = String(key || "").trim();
+		this.gap = Math.min(MAX_GAP_MS, Math.max(MIN_GAP_MS, Number(gapMs) || MIN_GAP_MS));
 		this.fetchFn = fetchFn || ((...a) => fetch(...a));
 		this.now = now || (() => Date.now());
 		this.sleep = sleepFn || sleep;
@@ -162,8 +172,8 @@ export class KotakPoller {
 
 	// Every request starts at least MIN_GAP_MS after the previous one, whichever worker asks.
 	async pace() {
-		const wait = this.lastStart + MIN_GAP_MS - this.now();
-		this.lastStart = Math.max(this.now(), this.lastStart + MIN_GAP_MS);
+		const wait = this.lastStart + this.gap - this.now();
+		this.lastStart = Math.max(this.now(), this.lastStart + this.gap);
 		if (wait > 0) await this.sleep(wait);
 	}
 
@@ -245,10 +255,11 @@ export async function runCycle(poller, universe, cursor) {
 	const quoteNames = new Set((universe.quotes || []).map((q) => q.n));     // a name asked for as a quote is never ALSO taken from a chain: two endpoints disagreeing a little would alternate and look like movement
 	const updates = [];
 	const errors = {};
-	let ok = 0, failed = 0, i = 0;
+	let ok = 0, failed = 0, skipped = 0, i = 0, refused = false;
 	const count = universe.count || 10;
 	const work = async () => {
 		while (i < calls.length) {
+			if (refused) { skipped += calls.length - i; i = calls.length; break; }    // Kotak said slow down: ask nothing more this cycle
 			const c = calls[i++];
 			try {
 				if (c.kind === "q") {
@@ -277,9 +288,10 @@ export async function runCycle(poller, universe, cursor) {
 				const kind = e instanceof KotakError ? e.kind : "shape";
 				errors[kind] = (errors[kind] || 0) + 1;
 				if (kind === "auth") i = calls.length;                       // a refused key is refused for every call: stop asking this cycle
+				if (kind === "rate") refused = true;
 			}
 		}
 	};
 	await Promise.all(Array.from({ length: Math.min(PARALLEL, calls.length) }, work));
-	return { updates, ok, failed, errors, next, total };
+	return { updates, ok, failed, skipped, errors, next, total };
 }
