@@ -32,6 +32,41 @@ EVENT_MIN_RATIO = 4.0     # an "event": the priced day's variance at least 4x a 
 EVENT_MIN_DAYS = 3        # and the front expiry at least 3 days out: expiry-week gamma premium is not an event
 EVENT_MIN_EXCESS = 0.10   # and front vol at least 10% above the forward vol: a gentle slope over a long month is not one
 
+# The trading clock. Option prices are quoted on calendar time (T = days / 365), but a weekend does not move the market
+# like two sessions: Friday's front-week IV is read over two dead days and Monday's over none, so the calendar series
+# jumps ~15% from Friday to Monday with nothing changed (NIFTY weeklies). On the trading clock each weekday is one unit
+# and each other day WEEKEND_W, a year being BYEAR units (261 weekdays + 104 weekend days), so over a month the two
+# clocks agree and only the short end moves. NSE holidays are counted as weekdays, in the year as in the window, so
+# the two stay consistent (a holiday inside a short window is a small, known overstatement of its time).
+WEEKEND_W = 0.2
+BYEAR = 261 + WEEKEND_W * 104
+
+
+def busy_days(start, end) -> np.ndarray:
+    """Trading-clock units in (start, end]: weekdays count 1, other days WEEKEND_W. Vectorised over dates."""
+    s = pd.to_datetime(pd.Series(start)).dt.normalize().to_numpy("datetime64[D]")
+    e = pd.to_datetime(pd.Series(end)).dt.normalize().to_numpy("datetime64[D]")
+    cal = (e - s).astype(int)
+    wk = np.busday_count(s + 1, e + 1)
+    return wk + WEEKEND_W * (cal - wk)
+
+
+def trading_iv(iv, date, expiry) -> np.ndarray:
+    """A calendar-clock IV restated on the trading clock: the same total variance to expiry over the units that move.
+    iv * sqrt((days / 365) / (busy / BYEAR)); unchanged where the expiry is less than half a day away."""
+    iv = np.asarray(iv, dtype=float)
+    cal = (pd.to_datetime(pd.Series(expiry)).dt.normalize().to_numpy("datetime64[D]")
+           - pd.to_datetime(pd.Series(date)).dt.normalize().to_numpy("datetime64[D]")).astype(int)
+    b = busy_days(date, expiry)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        f = np.sqrt((cal / 365.0) / (b / BYEAR))
+    return np.where((cal > 0) & (b > 0), iv * f, iv)
+
+
+def session_move(iv: float | pd.Series, units: float = 1.0):
+    """The move a trading-clock IV prices over `units` of the trading clock (one weekday session = 1)."""
+    return iv * np.sqrt(units / BYEAR)
+
 
 def _b76(F, K, T, sig, call):
     sq = sig * np.sqrt(T)

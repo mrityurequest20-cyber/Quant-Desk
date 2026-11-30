@@ -570,7 +570,7 @@ async function pageCompare(app, ov, a, b) {
     ["Realised vol (21d)", (m) => pct(m.rv21)], ["Premium (IV − RV)", (m) => (fin(m.vrp) ? vp(m.vrp) + " pts" : "—")], ["Skew (25d RR)", (m) => (fin(m.rr25) ? vp(m.rr25) + " pts" : "—")],
     ["Priced move to front expiry", (m) => (fin(m.move) ? "±" + pct(m.move, 2) : "—")], ["Put/call ratio rank", (m) => ord(m.pcr_p)], ["Futures carry", (m) => pct(m.carry)]];
   const extra = (d) => ({ own: d.link && fin(d.link.own) ? pct(d.link.own, 0) : "—", lab: d.lab && d.lab.verdict ? d.lab.verdict.neighbours || "—" : "—",
-    gamma: d.gamma && fin(d.gamma.net_total) ? (d.gamma.net_total >= 0 ? "long " : "short ") + num(Math.abs(d.gamma.net_total)) + " cr" : "—",
+    gamma: d.gamma && fin(d.gamma.net_total) ? (d.gamma.balanced ? "near balance " : d.gamma.net_total >= 0 ? "long " : "short ") + num(Math.abs(d.gamma.net_total)) + " cr" : "—",
     atr: d.movement && fin(d.movement.atr14) ? pct(d.movement.atr14, 2) : "—" });
   const ea = extra(A), eb = extra(B);
   app.innerHTML = `<div class="page-h"><div><h1>Compare</h1><div class="sub">Two instruments side by side, each against its own history</div></div>
@@ -815,7 +815,7 @@ function intelLine(o, I) {
   const pts = (v) => (fin(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(1)} pts` : "—");
   if (!o.n) return `<div class="small"><b>${esc(o.symbol)}</b>: <span class="muted">too few past cases of this kind to measure</span></div>`;
   const parts = [                                        // the four that matter first: how often, how big, how priced, what IV did
-    `big move <b>${pp(o.big)}</b>${fin(I.chance) ? ` <span class="muted">(normal day ${pct(I.chance, 0)})</span>` : ""}${o.notable ? ` <span class="chip elevated">moves it</span>` : ""}`,
+    `big move <b>${pp(o.big)}</b>${fin(o.chance ?? I.chance) ? ` <span class="muted">(an ordinary day ${pct(o.chance ?? I.chance, 0)})</span>` : ""}${o.notable ? ` <span class="chip elevated">moves it</span>` : ""}`,
     `typical <b>${mv(o.move_med)}</b>, bad case ${mv(o.move_p80)}`,
     fin(o.beat_priced) ? (o.beat_priced < 0.4 ? `options usually <b>over-price</b> it (beaten ${pp(o.beat_priced)})` : o.beat_priced > 0.6 ? `options usually <b>under-price</b> it (beaten ${pp(o.beat_priced)})` : `options price it about right (beaten ${pp(o.beat_priced)})`) : null,
     fin(o.d_iv) ? `IV after ${pts(o.d_iv)}` : null,
@@ -837,8 +837,8 @@ function intelLine(o, I) {
   const like = sameWay ? `${o.view === "up" ? "positive" : "negative"} news of this kind` : "news of this kind";
   const sg = (v) => (fin(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}%` : "—");
   const what = [];
-  if (o.day) what.push(`<b>On the day:</b> big rise ${pp(o.day.big_up)} · big fall ${pp(o.day.big_down)} · small move ${pp(o.day.small)}${fin(o.day.up) ? ` · ended up ${pp(o.day.up)}` : ""}`);
-  if (o.next5) what.push(`<b>The next 5 days, from when you read it:</b> up ${pp(o.next5.up)} of the time · typical ${sg(o.next5.med)} (most between ${sg(o.next5.p20)} and ${sg(o.next5.p80)})`);
+  if (o.day) what.push(`<b>On the day:</b> big rise ${pp(o.day.big_up)} · big fall ${pp(o.day.big_down)} · small move ${pp(o.day.small)}${fin(o.day.up) ? ` · ended up ${pp(o.day.up)}${fin(o.day.up_base) ? ` <span class="muted">(usual ${pp(o.day.up_base)})</span>` : ""}` : ""}`);
+  if (o.next5) what.push(`<b>The next 5 days, from when you read it:</b> up ${pp(o.next5.up)} of the time${fin(o.next5.up_base) ? ` <span class="muted">(usual ${pp(o.next5.up_base)}: ${Math.abs(o.next5.up - o.next5.up_base) < 0.05 ? "no different from any week" : o.next5.up > o.next5.up_base ? "more often than usual" : "less often than usual"})</span>` : ""} · typical ${sg(o.next5.med)} (most between ${sg(o.next5.p20)} and ${sg(o.next5.p80)})`);
   const could = what.length ? `<div style="margin:3px 0 3px 10px;border-left:2px solid var(--line);padding-left:8px"><span class="muted">What happened after ${like} on ${esc(o.symbol)}${o.scope && !o.scope.startsWith("this instrument") ? ` (${esc(o.scope)})` : ""}:</span><div>${what.join("</div><div>")}</div></div>` : "";
   return `<div class="small" style="margin:4px 0"><b>${esc(o.symbol)}</b> ${read} <span class="muted">(${num(o.n)} past cases${o.scope ? ", " + esc(o.scope) : ""})</span>: ${parts.join(" · ")}
     ${could}${dir ? `<div>${dir}</div>` : ""}${more.length ? `<details><summary class="muted">more: flows, follow-through, spillover</summary>${more.join(" · ")}</details>` : ""}</div>`;
@@ -979,7 +979,7 @@ function pageEventLib(app, EL) {
   const vs = EL.view_score && EL.view_score.all;
   app.innerHTML = head + `<div class="grid g2">
     ${card({ title: "What each kind of news did", cls: "span2", hint: `${num(EL.events)} events · chance of a big move on any day ${pct(EL.chance, 0)}${fin(EL.tested) ? ` · ${num(EL.notable)} of ${num(EL.tested)} groups pass the luck check (${num(EL.notable_raw)} before it)` : ""}`,
-      simple: "Big moves after: how often the instrument then moved more than 1.5 of its typical days beyond its usual (about 13% of days do by chance). 'Moves it' marks the kinds of news that clearly do, after allowing for the fact that hundreds of groups were tested (some would look strong by luck alone). Timing: scheduled news (results, RBI meetings, data) is known in advance; unscheduled news is often reported because of a move, so its record can run backwards. Clean timing only: the same count over just the stories with an exact time outside market hours, where the move came after the news. Move vs priced: the move against what options had priced for it. IV after: what implied volatility did.",
+      simple: "Big moves after: how often the instrument then moved more than 1.5 of its typical days beyond its usual (on an ordinary day about 13% under a normal curve; each row is judged against its own instruments' real rate, from their own history). 'Moves it' marks the kinds of news that clearly do, after allowing for the fact that hundreds of groups were tested (some would look strong by luck alone). Timing: scheduled news (results, RBI meetings, data) is known in advance; unscheduled news is often reported because of a move, so its record can run backwards. Clean timing only: the same count over just the stories with an exact time outside market hours, where the move came after the news. Move vs priced: the move against what options had priced for it. IV after: what implied volatility did.",
       analyst: "One event per kind, instrument and day. Abnormal return: the instrument less its beta times NIFTY (indices: the return itself), over the session the story could first move, or two for a story with only a date. z: that move in units of its trailing 60-session typical abnormal move. 'Moves it': the big-move share above 13% with a one-sided binomial p-value (normal approximation) that survives a Benjamini–Hochberg false-discovery correction at 5% across every group in the table; the clean column is corrected separately across its own groups. Scheduled: at least 60% of the kind's stories labelled scheduled. Clean: ts exact and not inside the session, so the window starts at the close before the news. Up after and follow-through are what happened, not a forecast: a headline published after the move can already describe it.",
       body: `<label class="small muted">Instrument <select id="evSym"><option value="">all</option>${syms.map((x) => `<option ${x === sel ? "selected" : ""} value="${esc(x)}">${x === "STOCKS" ? "all stocks pooled" : esc(x)}</option>`).join("")}</select></label>
         <div class="tbl-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>Kind of news</th><th>On</th><th>Events</th><th>Big moves after</th><th>Timing</th><th>Clean timing only</th><th>Move vs priced</th><th>IV after</th><th>Up after</th><th>Kept going</th></tr></thead><tbody>
@@ -1146,12 +1146,12 @@ async function pageTrack(app, ov) {
   const head = `<div class="page-h"><div><h1>Track record</h1><div class="sub">Each thing this app says, turned into a claim that could fail and checked only on sessions it was not built on (from ${esc((T && T.all && T.all.since) || "2024-07-01")}), with every percentile taken from the trailing year. Readings that do not work say so here.</div></div></div>`;
   if (!T || !T.all || !(T.all.claims || []).length) { app.innerHTML = head + card({ title: "Track record", body: `<p class="muted">The track record is written with the next site build.</p>` }); return; }
   const V = { "holds": ["pos", "Holds"], "no edge over the base rate": ["muted", "No edge"], "the opposite happened": ["neg", "Opposite happened"],
-    "too few cases": ["muted", "Too few cases"], "does not hold": ["neg", "Does not hold"], "wider than priced": ["neg", "Wider than priced"], "narrower than priced": ["neg", "Narrower than priced"] };
+    "too few cases": ["muted", "Too few cases"], "too noisy to tell": ["muted", "Too noisy to tell"], "does not hold": ["neg", "Does not hold"], "wider than priced": ["neg", "Wider than priced"], "narrower than priced": ["neg", "Narrower than priced"] };
   const by = Object.fromEntries((T.nifty.claims || []).map((c) => [c.id, c]));
   const vc = (c) => { const [cls, lab] = V[c.verdict] || ["muted", c.verdict]; return `<span class="${cls}"><b>${lab}</b></span>`; };
   const rows = T.all.claims.map((c) => { const n = by[c.id];
     return `<tr><td style="white-space:normal;min-width:200px"><b>${esc(c.reading)}</b><div class="muted small">${esc(c.test)}</div></td>
-      <td class="num">${pct(c.share, 0)}<div class="muted small">vs ${pct(c.base, 0)} ${esc(c.base_label || "")}</div></td>
+      <td class="num">${pct(c.share, 0)}${fin(c.pm) ? ` <span class="muted small">±${pct(c.pm, 0)}</span>` : ""}<div class="muted small">vs ${pct(c.base, 0)} ${esc(c.base_label || "")}</div></td>
       <td class="num">${num(c.n)}</td><td>${vc(c)}</td>
       <td class="num">${n ? `${pct(n.share, 0)}<div class="small">${vc(n)}</div>` : "—"}</td></tr>`; }).join("");
   const pm = T.premarket || {};
@@ -1474,7 +1474,8 @@ function gammaStory(g, u) {
   const long = g.net_total > 0;
   let simple = `On NSE's own position figures, the desks that hedge (prop traders and FIIs) are net ${long ? "long" : "short"} option gamma around ${u.symbol}'s price: their hedging ${long ? "sells into rises and buys into falls, which damps moves" : "buys into rises and sells into falls, which feeds moves"}.`;
   simple += fin(g.flip) ? ` That turns ${long ? "short" : "long"} at about ${num(g.flip)} (${away(g.flip)}).` : ` It stays ${long ? "long" : "short"} across ±5% of the price.`;
-  let analyst = `Hedgers' net share of index open interest (${w.date}): calls ${vp(w.calls, 1)}%, puts ${vp(w.puts, 1)}%, applied to every strike (the file is one figure for all index options). Net ${cr(g.net_total)} per 1% move; total call gamma ${cr(g.call_total)}, put gamma ${cr(g.put_total)}. Expiries read: ${g.expiries.join(", ")}.`;
+  if (g.balanced) simple = `On NSE's own position figures, the hedging desks' long and short option gamma around ${u.symbol}'s price nearly cancel: the net is ${pct(g.margin, 0)} of the gross. NSE publishes one figure for all index options, not by strike or expiry, so a net this small could take either sign: read the map as where hedging sits, not which way it pushes.`;
+  let analyst = `${fin(g.margin) ? `Net is ${pct(g.margin, 0)} of the gross (${g.balanced ? "near balance: under 20%, the sign is not reliable" : "lopsided enough to read the sign"}). ` : ""}Hedgers' net share of index open interest (${w.date}): calls ${vp(w.calls, 1)}%, puts ${vp(w.puts, 1)}%, applied to every strike (the file is one figure for all index options). Net ${cr(g.net_total)} per 1% move; total call gamma ${cr(g.call_total)}, put gamma ${cr(g.put_total)}. Expiries read: ${g.expiries.join(", ")}.`;
   if (st) analyst += ` Does the sign matter? Since ${st.since}, on the ${num(st.n_neg)} days the hedgers were short gamma the next day's move was ${pct(st.raw_neg, 2)} against ${pct(st.raw_pos, 2)} on the ${num(st.n_pos)} long-gamma days; measured against what options already priced that day, ${st.z_neg.toFixed(2)} against ${st.z_pos.toFixed(2)} of the priced daily move (permutation p = ${st.p.toFixed(2)}). ${st.p < 0.05 ? "The gap holds beyond the priced volatility." : "The raw gap is the volatile years, not the gamma: read this as where hedging sits, not as a forecast."}`;
   return { simple, analyst };
 }

@@ -3,6 +3,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from marketlens.engine import vol as V
+
 from marketlens.news import reactions as R
 
 S = pd.bdate_range("2023-01-02", periods=120)          # sessions: weekdays
@@ -50,8 +52,8 @@ def test_abnormal_return_priced_move_iv_and_buildup():
     assert out["ret"] == pytest.approx(ret) and out["ar"] == pytest.approx(ar)
     assert out["ar"] == pytest.approx(0.06 + rs.iat[i] - 1.5 * np.log(nifty).diff().iat[i], abs=1e-9)
     assert out["z"] > 3                                                       # six of its ~1% typical moves
-    cal = (S[i] - S[i - 1]).days
-    assert out["vs_priced"] == pytest.approx(abs(ret) / (0.25 * np.sqrt(cal / 365)))   # the IV's own calendar clock
+    units = float(V.busy_days(S[i - 1], S[i])[0])                            # the front IV's trading clock
+    assert out["vs_priced"] == pytest.approx(abs(ret) / (0.25 * np.sqrt(units / V.BYEAR)))
     assert out["d_iv"] == pytest.approx(0.05) and out["oi_chg"] == pytest.approx(0.2)
     assert out["buildup"] == ("long build-up" if ret > 0 else "short build-up")
     assert "drift5" in out
@@ -73,9 +75,9 @@ def test_reactions_one_row_per_story_and_instrument():
     assert list(zip(out["id"], out["symbol"])) == [("a", "NIFTY"), ("a", "RELIANCE")]     # TCS has no panel; b is in the future
 
 
-def test_a_weekend_window_is_priced_over_its_three_calendar_days():
-    """Options read on calendar time price Friday-to-Monday as three days: the same 2% move beats the priced move by
-    less after a weekend than after a weekday night."""
+def test_a_weekend_window_is_priced_as_one_session_and_two_light_days():
+    """On the trading clock Friday-to-Monday is 1.4 units (a session and two weekend days at 0.2): more than a weekday
+    night, much less than three sessions."""
     close = pd.Series(100.0, index=S)
     fri = next(d for d in S if d.dayofweek == 4 and d > S[80])
     j = S.get_loc(fri)
@@ -83,4 +85,38 @@ def test_a_weekend_window_is_priced_over_its_three_calendar_days():
     p = R.prepare(panel(close, pd.Series(0.20, index=S), pd.Series(1000.0, index=S)), None, is_index=True)
     wk = R.react(p, None, ist(f"{fri.date()} 18:00"), "exact", is_index=True)
     assert S[j + 1].dayofweek == 0 and wk["n"] == 1
-    assert wk["vs_priced"] == pytest.approx(np.log(1.02) / (0.20 * np.sqrt(3 / 365)))
+    assert wk["vs_priced"] == pytest.approx(np.log(1.02) / (0.20 * np.sqrt(1.4 / V.BYEAR)))
+
+
+def test_each_instrument_carries_its_own_chance_of_a_big_window_from_its_own_past():
+    """Fat-tailed returns (Student t, 3 df) do not cross 1.5 of their own standard deviations 13.4% of the time: the
+    instrument's own rate is read from its past only, and it is what an event's big move is judged against."""
+    L = pd.bdate_range("2021-01-04", periods=900)
+    rng = np.random.default_rng(3)
+    close = pd.Series(100 * np.exp(np.cumsum(0.01 * rng.standard_t(3, len(L)) / np.sqrt(3))), index=L)
+    frame = pd.DataFrame({"close": close, "iv_front": 0.2, "fut_oi": 1000.0}, index=L)
+    p = R.prepare(frame, None, is_index=True)
+    late = p["chance_1"].dropna()
+    assert len(late) > 600 and abs(late.iloc[-1] - 0.1336) > 0.02                   # not the normal curve's rate
+    j = len(L) - 20
+    out = R.react(p, None, ist(f"{L[j].date()} 18:00"), "exact", is_index=True)
+    assert out["chance"] == pytest.approx(p["chance_1"].iat[j])                     # the rate known at the base close
+    f2 = frame.copy()
+    f2.iloc[j + 1:, 0] *= 1.5                                                        # the future cannot change it
+    assert R.prepare(f2, None, True)["chance_1"].iat[j] == pytest.approx(p["chance_1"].iat[j])
+
+
+def test_a_rising_index_carries_its_usual_share_of_rises_so_up_after_news_is_read_against_it():
+    """An index with a drift rises in most five-session windows: that usual share travels with each reaction (from
+    windows already closed at the base), so "up 60% of the time after this news" can be read as the base rate."""
+    L = pd.bdate_range("2021-01-04", periods=700)
+    rng = np.random.default_rng(5)
+    close = pd.Series(100 * np.exp(np.cumsum(0.0015 + 0.01 * rng.standard_normal(len(L)))), index=L)
+    frame = pd.DataFrame({"close": close, "iv_front": 0.2, "fut_oi": 1000.0}, index=L)
+    p = R.prepare(frame, None, is_index=True)
+    j = len(L) - 30
+    out = R.react(p, None, ist(f"{L[j].date()} 18:00"), "exact", is_index=True)
+    assert out["up5_base"] > 0.6 and out["up_base"] > 0.52
+    f2 = frame.copy()
+    f2.iloc[j + 1:, 0] *= 0.5                                                        # a crash after the base changes nothing
+    assert R.react(R.prepare(f2, None, True), None, ist(f"{L[j].date()} 18:00"), "exact", True)["up5_base"] == pytest.approx(out["up5_base"])

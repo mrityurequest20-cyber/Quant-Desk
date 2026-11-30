@@ -146,7 +146,7 @@ def cards(labels: list[dict], stories: pd.DataFrame, intel: dict, kinds: dict, n
             rec, scope = _record(intel, k, t["symbol"], kinds, view)
             row = {"symbol": t["symbol"], "view": view, "scope": scope}
             if rec:
-                row.update({x: rec[x] for x in ("n", "big", "move_med", "move_p80", "beat_priced", "vs_priced", "d_iv", "d_rr",
+                row.update({x: rec[x] for x in ("n", "big", "chance", "move_med", "move_p80", "beat_priced", "vs_priced", "d_iv", "d_rr",
                                                  "flows", "follow", "spill", "clean", "notable", "scheduled", "direction", "day", "next5")
                             if rec.get(x) is not None})
             pb = NI.p_big(model, {"event_type": k, "symbol": t["symbol"], "importance": lab.get("importance"),

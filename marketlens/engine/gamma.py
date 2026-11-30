@@ -26,6 +26,7 @@ from scipy.stats import norm
 from .vol import R
 
 HEDGERS = ("FII", "Pro")
+MARGIN_MIN = 0.2          # a net under a fifth of the gross is near balance: its sign is not reliable
 CRORE = 1e7
 
 
@@ -145,6 +146,13 @@ def profile(opt: pd.DataFrame, t: pd.DataFrame, ivrows: pd.DataFrame, asof, spot
             tot.append(float((w["calls"] * y["call"] + w["puts"] * y["put"]).sum()))
         out["profile"] = {"price": [float(spot * s) for s in steps], "net": [round(v, 4) for v in tot]}
         out["net_total"] = tot[20]
+        # how lopsided the net is: |net| over the gross the same shares would hedge if none offset. The shares are one
+        # figure for all index options, not per strike or expiry, so a net that is a small part of the gross could
+        # take either sign once the real strikes and expiries are known: below MARGIN_MIN it is called near balance
+        y = _gex(c)
+        gross = abs(w["calls"]) * float(y["call"].sum()) + abs(w["puts"]) * float(y["put"].sum())
+        out["margin"] = round(abs(tot[20]) / gross, 3) if gross > 0 else None
+        out["balanced"] = out["margin"] is not None and out["margin"] < MARGIN_MIN
         out["flip"] = flip(out["profile"]["price"], tot, spot)
     return out
 
