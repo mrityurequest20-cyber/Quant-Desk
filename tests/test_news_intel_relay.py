@@ -67,3 +67,18 @@ await call("POST", "/news/intel/ingest", { token: ING, body: intel([card(5)]) })
 out.held = (await call("GET", "/news/intel", { token: READ })).body.intel;
 """)
     assert [c["title"] for c in out["held"]["cards"]] == ["Infosys results 5"]
+
+
+def test_the_relay_keeps_the_label_audit_and_outlet_counts_and_drops_anything_else():
+    import json, subprocess
+    from pathlib import Path
+    js = Path(__file__).resolve().parents[1] / "deploy" / "cloudflare" / "news.js"
+    card = {"id": "a1", "ts": "2026-11-30T04:00:00Z", "title": "RBI keeps rate", "label": {"kind": "rbi_policy", "importance": "high"},
+            "on": [{"symbol": "NIFTY", "n": 40, "big": 0.3, "chance": 0.12}], "outlets": 3}
+    body = {"v": 1, "asof": "2026-11-30T04:05:00Z", "cards": [card, {**card, "id": "a2", "outlets": 1000}],
+            "audit": {"very_sure_share": 0.38, "very_sure_agree": 0.96, "n": 400, "bands": [{"band": "0.9-1.0", "n": 150, "stated": 0.95, "actual": 0.94}, {"band": "<script>", "n": 1}], "evil": "x"}}
+    code = f"import('{js.as_uri()}').then((m) => console.log(JSON.stringify(m.cleanIntel({json.dumps(body)}))))"
+    out = json.loads(subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, check=True).stdout)
+    by = {c["id"]: c for c in out["cards"]}
+    assert by["a1"]["outlets"] == 3 and "outlets" not in by["a2"] and by["a1"]["on"][0]["chance"] == 0.12
+    assert out["audit"]["very_sure_agree"] == 0.96 and len(out["audit"]["bands"]) == 1 and "evil" not in out["audit"]

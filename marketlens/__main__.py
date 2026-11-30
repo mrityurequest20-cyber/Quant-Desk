@@ -344,9 +344,27 @@ def _news_live(a) -> int:
     labels = model.predict(stories)
     out = NV.cards(labels, stories, intel, NV.kinds_of_universe())
     out["student"] = who
+    if who == "deep":
+        out["audit"] = _deep_audit(a.out)
     (a.out / "live_news.json").write_text(json.dumps(out, ensure_ascii=False, default=str))
     print(f"news-live: {len(stories)} headlines labelled by the {who} student; {len(out['cards'])} event cards")
     return 0
+
+
+def _deep_audit(folder: Path) -> dict | None:
+    """How far to trust the deep student's labels, from its own report: of the audit stories, the share it marks very sure
+    and how often its event type then agrees with Claude Opus (the audit labeller: agreement with a model, not with
+    people), and its calibration by stated confidence. None when the report does not carry them."""
+    try:
+        chosen = json.loads((folder / "deep_report.json").read_text()).get("chosen")
+        rep = json.loads((folder / f"deep_{chosen}_report.json").read_text()) if chosen else {}
+    except (OSError, ValueError):
+        return None
+    cov, cal = rep.get("coverage_95") or {}, rep.get("calibration_check") or []
+    if not cov and not cal:
+        return None
+    return {"very_sure_share": cov.get("share"), "very_sure_agree": cov.get("event_type"), "n": cov.get("n"),
+            "bands": [{k: b.get(k) for k in ("band", "n", "stated", "actual")} for b in cal][:6], "against": "Claude Opus"}
 
 
 def _deep_if_shipped(folder: Path):

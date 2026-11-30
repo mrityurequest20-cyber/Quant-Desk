@@ -10,6 +10,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from .vol import R
+
 
 def pct_rank(x: pd.Series, window: int | None = None) -> pd.Series:
     """Percentile of each value against the values before it (and itself): 0 = lowest ever, 1 = highest."""
@@ -230,6 +232,9 @@ def futures_months(opt: pd.DataFrame, spot: pd.Series, asof) -> list[dict]:
         out.append({"expiry": str(r.expiry.date()), "series": names.get(n, "month %d" % (n + 1)), "days": dte,
                     "fut": float(r.px), "basis": float(r.stl - s) if ok else None,
                     "carry": float(np.log(r.stl / s) / (dte / 365)) if ok and dte >= 20 else None,
+                    # what the basis leaves for dividends (and, for a stock, the cost of borrowing it) at the app's flat
+                    # funding rate: an estimate whose error is the rate's, so it is printed with that rate
+                    "yield_implied": float(R - np.log(r.stl / s) / (dte / 365)) if ok and dte >= 20 else None,
                     "oi": float(r.oi), "contracts": float(r.contracts),
                     "d_oi": float(r.oi / p0["oi"] - 1) if p0 is not None and p0["oi"] > 0 else None,
                     "d_price": float(r.px / p0["px"] - 1) if p0 is not None and p0["px"] > 0 else None})

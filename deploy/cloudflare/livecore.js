@@ -97,7 +97,7 @@
       const q = quotes[name];
       if (!(q.age_s <= maxAge) || !(q.ltp > 0)) continue;
       const e = expiryDate(m[2], m[3], m[4]);
-      (out[e] = out[e] || []).push({ K: +m[5], right: m[6], ltp: q.ltp, vol: q.vol || 0, oi: q.oi || 0, age: q.age_s });
+      (out[e] = out[e] || []).push({ K: +m[5], right: m[6], ltp: q.ltp, vol: q.vol || 0, oi: q.oi || 0, age: q.age_s, bid: q.bid, ask: q.ask });
     }
     return out;
   }
@@ -114,6 +114,13 @@
     for (const k of pairs) if (Math.abs(by[k].CE.ltp - by[k].PE.ltp) < Math.abs(by[best].CE.ltp - by[best].PE.ltp)) best = k;
     const C = by[best].CE.ltp, P = by[best].PE.ltp, F = best + Math.exp(R * T) * (C - P), straddle = C + P;
     Object.assign(res, { F, atm_strike: best, straddle, move: straddle / F });
+    // what acting on it costs: buying the at-the-money straddle at the ask and selling it later at the bid, as a share of
+    // the straddle (round trip; half of it each way). Only from a real two-sided quote on both legs.
+    const ce = by[best].CE, pe = by[best].PE, two = (r) => r.bid > 0 && r.ask >= r.bid;
+    if (two(ce) && two(pe)) {
+      const mid = (ce.bid + ce.ask + pe.bid + pe.ask) / 2, spread = (ce.ask - ce.bid) + (pe.ask - pe.bid);
+      if (mid > 0) res.cost = { round_trip: spread / mid, one_way: spread / 2 / mid, spread_pts: spread };
+    }
     // liquidity is measured among the out-of-the-money quotes, the side the smile is read from (as vol.py)
     const otm = Ks.map((k) => by[k][k >= F ? "CE" : "PE"]).filter((r) => r && r.vol > 0 && r.K / F >= 0.6 && r.K / F <= 1.6);
     const maxVol = otm.length ? Math.max(...otm.map((r) => r.vol)) : 0;

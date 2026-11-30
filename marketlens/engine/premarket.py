@@ -148,7 +148,13 @@ def regime(vix_rank: float | None, ivrv: float | None, high_events: int) -> dict
         k, why = "calm", "fear is low and no big event falls today"
     else:
         k, why = "normal", "fear is in its usual range"
-    return {"kind": k, "why": why}
+    return {"kind": k, "why": why, "rule": REGIME_RULE}
+
+
+REGIME_RULE = ("A fixed rule, not a fitted model: stressed when India VIX is above the 80th percentile of its past year, or "
+               "the 30-day IV is more than 5 vol points above the realised vol of the last 21 sessions, or two or more "
+               "high-importance events fall today; calm when India VIX is below the 30th percentile and no high-importance "
+               "event falls today; normal otherwise.")
 
 
 def snapshot(model: dict, ctx: dict, gift: dict | None, cues: dict, now: pd.Timestamp) -> dict:

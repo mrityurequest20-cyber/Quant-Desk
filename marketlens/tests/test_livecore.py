@@ -28,3 +28,18 @@ def test_the_live_trading_clock_matches_the_end_of_day_one():
         assert abs(iv - float(V.trading_iv([0.12], [pd.Timestamp(a)], [pd.Timestamp(b)])[0])) < 1e-9
     assert got[0][0] == [4, 2.4] and got[1][0] == [8, 6.4]
     assert abs(got[0][1] / 0.12 - 1.1344) < 1e-3 and abs(got[2][1] / 0.12 - 1) < 0.03     # the short end moves, a month barely
+
+
+def test_the_cost_to_act_is_the_straddles_two_sided_spread_and_only_from_real_quotes():
+    """Buying the at-the-money straddle at the ask and selling at the bid: the two legs' spreads over the straddle's
+    mid. A leg without a two-sided quote gives no cost, never a guessed one."""
+    import json, subprocess
+    from pathlib import Path
+    js = Path(__file__).resolve().parents[1] / "web" / "livecore.js"
+    rows = [{"K": 100, "right": "CE", "ltp": 5.0, "vol": 10, "oi": 1, "bid": 4.8, "ask": 5.2},
+            {"K": 100, "right": "PE", "ltp": 5.0, "vol": 10, "oi": 1, "bid": 4.9, "ask": 5.1}]
+    code = (f"const L=require({json.dumps(str(js))}); const r={json.dumps(rows)};"
+            f"const a=L.readExpiry(r, 7/365); r[1].bid=0; const b=L.readExpiry(r, 7/365); console.log(JSON.stringify([a.cost, b.cost||null]))")
+    a, b = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout)
+    assert abs(a["round_trip"] - 0.6 / 10.0) < 1e-9 and abs(a["one_way"] - 0.03) < 1e-9 and abs(a["spread_pts"] - 0.6) < 1e-9
+    assert b is None

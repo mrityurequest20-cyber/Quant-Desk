@@ -116,3 +116,31 @@ def test_live_nse_filings_for_the_universe_join_the_headlines_with_exact_times()
     assert list(f["title"]) == ["INFY: Outcome of Board Meeting"]              # another company's and a routine filing left out
     assert f["ts_quality"].iloc[0] == "exact" and f["kind"].iloc[0] == "filing" and "profit up 12%" in f["summary"].iloc[0]
     assert len(NV.stories_from_nse(NseStub(fail=True), NOW.to_pydatetime(), {"INFY"}, say=lambda *a: None)) == 0   # NSE down: no filings, no error
+
+
+def test_one_story_from_several_outlets_is_one_card_kept_at_its_first_report():
+    """Five outlets on one RBI decision are one card (the earliest, with the count); a different story of the same
+    kind, or the same words a day later, stays its own."""
+    def card(i, ts, title, kind="rbi_policy", sym="NIFTY"):
+        return {"id": f"c{i}", "ts": ts, "title": title, "label": {"kind": kind}, "on": [{"symbol": sym}]}
+    cs = [card(1, "2026-12-05T04:40:00Z", "RBI keeps repo rate unchanged at 5.5%, maintains neutral stance"),
+          card(2, "2026-12-05T04:31:00Z", "RBI MPC keeps repo rate unchanged at 5.5% with neutral stance"),
+          card(3, "2026-12-05T05:10:00Z", "Repo rate unchanged at 5.5%: RBI keeps neutral stance, cuts GDP forecast"),
+          card(4, "2026-12-05T06:00:00Z", "RBI announces new rules for bank lending to NBFCs"),
+          card(5, "2026-12-06T09:00:00Z", "RBI keeps repo rate unchanged at 5.5%, maintains neutral stance"),
+          card(6, "2026-12-05T04:45:00Z", "RBI keeps repo rate unchanged at 5.5%, maintains neutral stance", sym="BANKNIFTY")]
+    out = {c["id"]: c for c in NV.merge_same_story(cs)}
+    assert set(out) == {"c2", "c4", "c5", "c6"} and out["c2"]["outlets"] == 3
+    assert out["c4"]["outlets"] == 1 and out["c5"]["outlets"] == 1 and "_w" not in out["c2"]
+
+
+def test_the_live_payload_carries_the_deep_students_own_audit_and_nothing_when_absent(tmp_path):
+    import json
+    from marketlens.__main__ import _deep_audit
+    assert _deep_audit(tmp_path) is None
+    (tmp_path / "deep_report.json").write_text(json.dumps({"chosen": "e5-small"}))
+    (tmp_path / "deep_e5-small_report.json").write_text(json.dumps({"coverage_95": {"share": 0.38, "event_type": 0.96, "n": 300},
+                                                                     "calibration_check": [{"band": "0.9-1.0", "n": 120, "stated": 0.95, "actual": 0.94, "x": 1}]}))
+    a = _deep_audit(tmp_path)
+    assert a["very_sure_share"] == 0.38 and a["very_sure_agree"] == 0.96 and a["against"] == "Claude Opus"
+    assert a["bands"] == [{"band": "0.9-1.0", "n": 120, "stated": 0.95, "actual": 0.94}]

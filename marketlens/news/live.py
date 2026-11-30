@@ -164,11 +164,49 @@ def cards(labels: list[dict], stories: pd.DataFrame, intel: dict, kinds: dict, n
                               "surprise": lab.get("surprise", "none"), "conf": lab.get("conf"), "sure": bool(lab.get("sure", False)),
                               "very_sure": bool(lab.get("very_sure", False))},
                     "on": on, "like": an.find(s["title"], k, on[0]["symbol"])})
+    out = merge_same_story(out)
     out.sort(key=lambda c: c["ts"], reverse=True)
     m = intel.get("model") or {}
     return {"v": 1, "asof": pd.Timestamp(now).strftime("%Y-%m-%dT%H:%M:%SZ"), "big_z": intel.get("big_z", EL.BIG_Z),
             "chance": intel.get("chance", EL.CHANCE), "model": {"used": bool(m.get("use")), "test": {x: (m.get("test") or {}).get(x) for x in ("n", "auc", "skill", "from")}} if m else None,
             "cards": out[:MAX_CARDS]}
+
+
+_STOP = {"the", "and", "for", "with", "from", "that", "this", "after", "over", "into", "its", "are", "was", "has", "have",
+         "will", "says", "said", "amid", "new", "more", "than", "what", "how", "why", "today", "india", "indian"}
+SAME_STORY = 0.45                  # word overlap (Jaccard) at which two headlines are one story told twice
+SAME_STORY_HOURS = 12
+
+
+def _words(title: str) -> set[str]:
+    import re
+    return {w for w in re.findall(r"[a-z0-9]+", title.lower()) if len(w) >= 3 and w not in _STOP}
+
+
+def merge_same_story(cards_: list[dict]) -> list[dict]:
+    """One card per story: cards of the same kind on the same first instrument, within SAME_STORY_HOURS, whose headlines
+    share most of their words are one story from several outlets. The first report keeps the card (its time is when
+    the news was out); the others become its count of outlets."""
+    kept: list[dict] = []
+    for c in sorted(cards_, key=lambda c: c["ts"]):
+        w = _words(c["title"])
+        k, sym, t = c["label"]["kind"], (c["on"][0]["symbol"] if c["on"] else ""), pd.Timestamp(c["ts"])
+        twin = None
+        for o in kept:
+            if o["label"]["kind"] != k or (o["on"][0]["symbol"] if o["on"] else "") != sym:
+                continue
+            if (t - pd.Timestamp(o["ts"])) > pd.Timedelta(hours=SAME_STORY_HOURS):
+                continue
+            ow = o["_w"]
+            if w and ow and len(w & ow) / len(w | ow) >= SAME_STORY:
+                twin = o
+                break
+        if twin is None:
+            kept.append({**c, "_w": w, "outlets": 1})
+        else:
+            twin["outlets"] += 1
+            twin["_w"] = twin["_w"] | w
+    return [{x: v for x, v in c.items() if x != "_w"} for c in kept]
 
 
 def push(payload: dict, live_url: str, token: str, opener=None, timeout: float = 30.0) -> dict:
