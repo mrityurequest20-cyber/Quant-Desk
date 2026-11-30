@@ -192,6 +192,8 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .live-tile { color: inherit; }
 .live-tile:hover { border-color: var(--accent); }
 @media (max-width: 760px) { .live-pill { padding: 4px 8px; } }
+.install-btn { color: var(--text-1, inherit); }
+.install-btn[hidden] { display: none; }
 .tbl tr.hl td { background: color-mix(in srgb, var(--s1) 6%, transparent); }
 .card.stack { margin-top: 16px; }
 @media (max-width: 760px) {
