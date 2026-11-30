@@ -310,6 +310,9 @@
       ${kpiLive("30-day IV", x.iv30 !== null ? f.pct(x.iv30) : "—", x.iv30 !== null ? `close-of-day method${pctTxt(x.iv30Pct)}` : `not read live: ${x.iv30Why}`)}
       ${kpiLive("Premium (IV − realised)", x.vrp !== null ? f.sgn(x.vrp) + " pts" : "—", x.vrp !== null ? `30-day IV now vs realised ${f.pct(x.base.rv21)} at the close${pctTxt(x.vrpPct)}` : "needs a live 30-day IV")}
       ${kpiLive("Priced move", x.front ? "±" + f.pct(x.move) : "—", x.front ? `${f.num(lo)} – ${f.num(hi)} to ${x.front.expiry}` : "")}
+      ${kpiLive("Cost to act", x.front && x.front.cost ? f.pct(x.front.cost.round_trip, 1) : "—", x.front && x.front.cost
+        ? `buying the ${f.num(x.front.atm_strike)} straddle at the ask and selling at the bid: ${f.num(x.front.cost.spread_pts, 1)} pts of ${f.num(x.front.straddle, 1)}${x.front.cost.round_trip > 0.05 ? " · <b>wide</b>: an edge smaller than this is not one" : ""}`
+        : "no two-sided quote on both legs")}
       ${kpiLive("Futures today", x.fut && x.fut.label ? x.fut.label : "—", x.fut && x.fut.label ? `price ${f.sgn(x.fut.dp, 2)}%, OI ${Number.isFinite(x.fut.doi) ? f.sgn(x.fut.doi, 1) + "%" : "—"}${Number.isFinite(x.fut.basis) ? ` · basis ${f.num(x.fut.basis, 1)}` : ""}${Number.isFinite(x.fut.carry) ? ` · carry ${f.pct(x.fut.carry)}` : ""}` : (x.fut && x.fut.why) || "no live future")}
     </div>`;
     const more = { vol: liveVol, move: liveMove, oi: liveOi, futures: liveFut }[tab];

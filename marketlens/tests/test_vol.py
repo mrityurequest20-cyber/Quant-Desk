@@ -1,3 +1,4 @@
+import pytest
 
 
 def test_the_trading_clock_takes_the_weekend_out_of_front_week_iv_and_leaves_a_month_alone():
@@ -14,3 +15,15 @@ def test_the_trading_clock_takes_the_weekend_out_of_front_week_iv_and_leaves_a_m
     d = pd.date_range("2025-01-01", "2025-12-31")
     assert abs(np.mean(V.trading_iv(np.full(len(d), 0.12), d, d + pd.Timedelta(days=30)) / 0.12) - 1) < 0.003
     assert V.session_move(0.2) == 0.2 * np.sqrt(1 / V.BYEAR)
+
+
+def test_the_basis_leaves_an_implied_yield_of_the_funding_rate_less_the_carry():
+    """A future 30 days out at a 5% annualised carry over spot leaves 6.5% - 5% = 1.5% for dividends (an index's yield)."""
+    import numpy as np
+    import pandas as pd
+    from marketlens.engine import positioning as P
+    d, e = pd.Timestamp("2026-11-30"), pd.Timestamp("2026-12-30")
+    fut = 1000 * np.exp(0.05 * 30 / 365)
+    opt = pd.DataFrame([{"date": d, "expiry": e, "kind": "FUT", "close": fut, "settle": fut, "oi": 100.0, "contracts": 10.0}])
+    r = P.futures_months(opt, pd.Series({d: 1000.0}), d)[0]
+    assert r["carry"] == pytest.approx(0.05) and r["yield_implied"] == pytest.approx(0.015)

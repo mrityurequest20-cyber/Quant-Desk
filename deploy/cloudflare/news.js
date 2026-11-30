@@ -108,14 +108,19 @@ export function cleanCard(c) {
 	return { id: c.id, ts: c.ts, title, link: isStr(c.link) && LINK.test(c.link) ? c.link : "", source: str(c.source, 40),
 		label: { kind: l.kind, importance: l.importance, scheduled: l.scheduled === true, surprise: ["positive", "negative", "mixed", "none", "unknown"].includes(l.surprise) ? l.surprise : "none",
 			conf: r4(l.conf, 0, 1), sure: l.sure === true, very_sure: l.very_sure === true },
-		on, like: (Array.isArray(c.like) ? c.like : []).slice(0, 3).map(cleanLike).filter(Boolean) };
+		on, like: (Array.isArray(c.like) ? c.like : []).slice(0, 3).map(cleanLike).filter(Boolean),
+		...(Number.isInteger(c.outlets) && c.outlets > 1 && c.outlets <= 99 ? { outlets: c.outlets } : {}) };
 }
 export function cleanIntel(b) {
 	if (!b || typeof b !== "object" || Array.isArray(b) || b.v !== 1 || !isStr(b.asof) || !ISO.test(b.asof) || !Array.isArray(b.cards)) return null;
 	const cards = b.cards.map(cleanCard).filter(Boolean).sort((x, y) => (x.ts < y.ts ? 1 : x.ts > y.ts ? -1 : 0)).slice(0, MAX_CARDS);
 	const m = b.model && typeof b.model === "object" ? b.model : null;
 	const out = { v: 1, asof: b.asof, student: ["deep", "linear"].includes(b.student) ? b.student : "", big_z: r4(b.big_z, 0, 10), chance: r4(b.chance, 0, 1),
-		model: m ? { used: m.used === true, test: pick(m.test && typeof m.test === "object" ? m.test : {}, { n: [0, 1e7], auc: [0, 1], skill: [-1, 1] }) } : null, cards };
+		model: m ? { used: m.used === true, test: pick(m.test && typeof m.test === "object" ? m.test : {}, { n: [0, 1e7], auc: [0, 1], skill: [-1, 1] }) } : null, cards,
+		...(b.audit && typeof b.audit === "object" && !Array.isArray(b.audit) ? { audit: {
+			...pick(b.audit, { very_sure_share: [0, 1], very_sure_agree: [0, 1], n: [0, 1e7] }),
+			bands: (Array.isArray(b.audit.bands) ? b.audit.bands : []).slice(0, 6).filter((x) => x && isStr(x.band) && /^[0-9.]+-[0-9.]+$/.test(x.band))
+				.map((x) => ({ band: x.band, ...pick(x, { n: [0, 1e7], stated: [0, 1], actual: [0, 1] }) })) } } : {}) };
 	while (out.cards.length && JSON.stringify(out).length > MAX_INTEL_CHARS) out.cards.pop();
 	out.n = out.cards.length;
 	return out;

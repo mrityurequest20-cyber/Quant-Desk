@@ -37,6 +37,9 @@ def test_cue_model_range_fill_and_the_honest_direction_line():
 def test_regime_labels():
     assert PM.regime(0.9, 0.0, 0)["kind"] == "stressed" and PM.regime(0.2, 0.0, 0)["kind"] == "calm"
     assert PM.regime(0.2, 0.0, 1)["kind"] == "normal" and PM.regime(0.5, 0.06, 0)["kind"] == "stressed"
+    rule = PM.regime(0.5, 0.0, 0)["rule"]                         # the published rule says what the code does
+    assert "80th" in rule and "5 vol points" in rule and "30th" in rule and "two or more" in rule
+    assert PM.regime(0.81, 0, 0)["kind"] == "stressed" and PM.regime(0.29, 0, 0)["kind"] == "calm" and PM.regime(0.5, 0.051, 0)["kind"] == "stressed"
 
 
 def test_factor_record_finds_a_real_factor_and_calls_noise_a_coin_flip():

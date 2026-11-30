@@ -809,6 +809,11 @@ function newsLivePaint(N) {
   });
 }
 // live cards (marketlens/news/live.py via GET /news/intel): each event headline, labelled, with its measured record
+function sureTip(I) {                                   // what "very sure" means, and against whom
+  const a = I && I.audit;
+  const base = "Agreement with Claude Opus, the audit labeller, on stories the student never trained on: a model, not people.";
+  return a && fin(a.very_sure_agree) ? `${base} Very sure: ${pct(a.very_sure_agree, 0)} agree on the kind of news, and ${pct(a.very_sure_share, 0)} of stories get it.` : base;
+}
 function intelLine(o, I) {
   const pp = (v) => (fin(v) ? pct(v, 0) : "—");
   const mv = (v) => (fin(v) ? `${num(v, 1)}%` : "—");
@@ -857,12 +862,12 @@ function newsIntelPaint() {
     const g = groups.find((x) => x.key === key);
     if (g) g.also.push(c); else groups.push({ key, c, also: [] });
   }
-  slot.innerHTML = `<p class="simple">${I.cards.length} event headline${I.cards.length === 1 ? "" : "s"} in ${groups.length} group${groups.length === 1 ? "" : "s"}, labelled by the ${I.student === "deep" ? "deep" : "local"} model ${age === null ? "" : age < 1 ? "just now" : age + " min ago"}. For each: what this kind of news has done on that instrument since 2019, measured, and the closest past headlines.</p>
+  slot.innerHTML = `<p class="simple">${I.cards.length} event headline${I.cards.length === 1 ? "" : "s"} in ${groups.length} group${groups.length === 1 ? "" : "s"}, labelled by the ${I.student === "deep" ? "deep" : "local"} model ${age === null ? "" : age < 1 ? "just now" : age + " min ago"}${I.audit && fin(I.audit.very_sure_agree) ? ` (its "very sure" labels agree with the Claude Opus audit ${pct(I.audit.very_sure_agree, 0)} of the time and cover ${pct(I.audit.very_sure_share, 0)} of stories: agreement with a model, not with people)` : ""}. For each: what this kind of news has done on that instrument since 2019, measured, and the closest past headlines.</p>
     ${groups.map(({ c, also }) => `<div style="border-top:1px solid var(--line);padding:8px 0">
-      <div><span class="muted small">${hm(Date.parse(c.ts))}${c.source ? " · " + esc(c.source) : ""}</span> ${c.link ? `<a href="${esc(c.link)}" target="_blank" rel="noopener">${esc(c.title)}</a>` : esc(c.title)}</div>
+      <div><span class="muted small">${hm(Date.parse(c.ts))}${c.source ? " · " + esc(c.source) : ""}${c.outlets > 1 ? ` · first of ${c.outlets} outlets` : ""}</span> ${c.link ? `<a href="${esc(c.link)}" target="_blank" rel="noopener">${esc(c.title)}</a>` : esc(c.title)}</div>
       <div style="margin:3px 0"><span class="chip">${esc(evName(c.label.kind))}</span> <span class="chip ${c.label.importance === "critical" || c.label.importance === "high" ? "elevated" : ""}">${esc(c.label.importance)}</span>
         ${c.label.scheduled ? `<span class="chip">scheduled</span>` : `<span class="chip">unscheduled</span>`}
-        ${c.label.very_sure ? `<span class="chip">very sure</span>` : c.label.sure ? `<span class="chip">sure</span>` : `<span class="chip muted">unsure: read with care</span>`}</div>
+        ${c.label.very_sure ? `<span class="chip" title="${esc(sureTip(I))}">very sure</span>` : c.label.sure ? `<span class="chip" title="${esc(sureTip(I))}">sure</span>` : `<span class="chip muted">unsure: read with care</span>`}</div>
       ${c.on.map((o) => intelLine(o, I)).join("")}
       ${(c.like || []).length ? `<div class="small muted" style="margin-top:3px">Closest past headlines: ${c.like.map((a) => `${esc(a.d)} “${esc(a.t)}” → ${esc(a.s)} ${fin(a.mv) ? `${a.mv >= 0 ? "+" : "−"}${Math.abs(a.mv).toFixed(1)}%` : "—"}`).join("; ")}</div>` : ""}
       ${also.length ? `<details class="small" style="margin-top:3px"><summary>${also.length} more headline${also.length === 1 ? "" : "s"} of the same kind</summary><ul class="story">${also.map((x) => `<li><span class="muted">${hm(Date.parse(x.ts))}</span> ${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)}</li>`).join("")}</ul></details>` : ""}
@@ -1032,7 +1037,7 @@ async function pagePremarket(app, ov) {
     ${card({ title: "How big the day should be", body: rg ? `<div class="tiles">${tile("Typical day", `±${num(rg.typical_pts / 2)}`, `a high-low range near ${num(rg.typical_pts)} points`)}${tile("Quietest days", `under ${num(rg.small_pts)}`, "points high to low, 1 day in 10")}${tile("Biggest days", `over ${num(rg.big_pts)}`, "points high to low, 1 day in 10")}</div>
         <p class="muted small" style="margin-top:8px">From the move the front options price for one day (${pct(rg.exp_move, 2)}), scaled by how NIFTY's real ranges have compared with it over two years: median ${rm ? rm.q50.toFixed(2) : "—"}×, and ${pct(rg.over_1_5, 0)} of days ran past 1.5×.</p>` : `<p class="muted">No priced move to read.</p>` })}
     ${card({ title: "Overnight cues", hint: "the last session before India's open, against the one before; Asia: today so far", body: cueRows ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Market</th><th>Change</th><th>How it usually leans on India</th></tr></thead><tbody>${cueRows}</tbody></table></div>` : `<p class="muted">No cues were read this morning.</p>` })}
-    ${card({ title: "Regime and today's events", body: `<p><span class="chip ${r.kind === "stressed" ? "extreme" : r.kind === "calm" ? "" : "elevated"}">${esc(r.kind || "—")}</span> ${esc(r.why || "")}</p>
+    ${card({ title: "Regime and today's events", body: `<p><span class="chip ${r.kind === "stressed" ? "extreme" : r.kind === "calm" ? "" : "elevated"}">${esc(r.kind || "—")}</span> ${esc(r.why || "")}</p>${r.rule ? `<p class="muted small">${esc(r.rule)}</p>` : ""}
         ${(P.events || []).length ? `<ul class="story">${P.events.map((e) => `<li>${e.time ? `<span class="muted small">${esc(e.time)} IST</span> ` : ""}${esc(e.text)}${e.impact === "High" ? ` <span class="chip elevated">high impact</span>` : ""}</li>`).join("")}</ul>` : `<p class="muted small">Nothing scheduled today in the calendar.</p>`}
         ${P.fill ? `<p class="small" style="margin-top:8px">A ${P.fill.dir === "up" ? "gap up" : "gap down"} this size has traded back to the previous close the same day ${pct(P.fill.filled, 0)} of the time since 2019 (${P.fill.n} days)${fin(P.fill.filled_out) ? `, ${pct(P.fill.filled_out, 0)} since ${esc(M.split)} (${P.fill.n_out} days)` : ""}.</p>` : ""}` })}
     ${card({ title: "Positioning at the last close", hint: "context, not a signal", cls: "span2", body: `<div class="tbl-wrap"><table class="tbl"><tbody>${(P.context || []).map((c) => `<tr><td>${esc(c.label)}</td><td class="num">${esc(c.value)}</td><td class="muted small" style="text-align:left">${esc(c.note || "")}</td></tr>`).join("")}</tbody></table></div>
@@ -1677,11 +1682,11 @@ function futMonthsCard(d) {
   const sp = m.slice(1).map((x, i) => `${m[i].series.replace(" month", "")} → ${x.series.replace(" month", "")} ${num(x.fut - m[i].fut, x.fut > 1000 ? 1 : 2)}`).join(" · ");
   return card({ level: "a", title: "Futures by month", hint: `current, near and far contracts · ${d.meta.asof}`, cls: "span2",
     simple: `Each listed futures month side by side. Most positions sit in the ${m[0].series} (${pct(m[0].oi_share, 0)} of futures OI); the later months show where traders are rolling and what carrying a position costs further out.`,
-    analyst: `Calendar spreads (later minus earlier future): ${sp || "—"}. Carry is annualised from the settlement price against the spot close and shown only 20+ days out (a short basis annualised is noise). OI and price change compare the same contract with the session before.`,
-    body: `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Contract</th><th>Expiry</th><th>Days</th><th>Future</th><th>Day</th><th>Basis</th><th>Carry</th><th>Open interest</th><th>Share</th><th>OI change</th><th>Contracts</th></tr></thead><tbody>
+    analyst: `Calendar spreads (later minus earlier future): ${sp || "—"}. Carry is annualised from the settlement price against the spot close and shown only 20+ days out (a short basis annualised is noise). Implied yield is the funding rate less the carry: what the basis leaves for the dividends to be paid before expiry (an index's dividend yield; for a stock, also its borrow cost). It uses a flat 6.5% funding rate, so a half-point error in the rate is a half-point error in it: read its changes and its gap between months, not its level to the decimal. OI and price change compare the same contract with the session before.`,
+    body: `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Contract</th><th>Expiry</th><th>Days</th><th>Future</th><th>Day</th><th>Basis</th><th>Carry</th><th title="The funding rate (6.5%) less the carry: what the basis leaves for dividends, and for a stock its borrow cost">Implied yield</th><th>Open interest</th><th>Share</th><th>OI change</th><th>Contracts</th></tr></thead><tbody>
       ${m.map((x) => `<tr><td>${x.series}</td><td class="num">${x.expiry}</td><td class="num">${x.days}</td><td class="num">${p(x.fut)}</td>
         <td class="num">${fin(x.d_price) ? `<span class="chg ${x.d_price >= 0 ? "pos" : "neg"}">${vp(x.d_price, 2)}%</span>` : "—"}</td>
-        <td class="num">${fin(x.basis) ? num(x.basis, 1) : "—"}</td><td class="num">${fin(x.carry) ? pct(x.carry) : "—"}</td>
+        <td class="num">${fin(x.basis) ? num(x.basis, 1) : "—"}</td><td class="num">${fin(x.carry) ? pct(x.carry) : "—"}</td><td class="num">${fin(x.yield_implied) ? pct(x.yield_implied) : "—"}</td>
         <td class="num">${big(x.oi)}</td><td class="num">${pct(x.oi_share, 0)}</td><td class="num">${fin(x.d_oi) ? vp(x.d_oi, 1) + "%" : "—"}</td><td class="num">${big(x.contracts)}</td></tr>`).join("")}</tbody></table></div>` });
 }
 
