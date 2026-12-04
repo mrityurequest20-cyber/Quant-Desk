@@ -27,3 +27,34 @@ def test_the_basis_leaves_an_implied_yield_of_the_funding_rate_less_the_carry():
     opt = pd.DataFrame([{"date": d, "expiry": e, "kind": "FUT", "close": fut, "settle": fut, "oi": 100.0, "contracts": 10.0}])
     r = P.futures_months(opt, pd.Series({d: 1000.0}), d)[0]
     assert r["carry"] == pytest.approx(0.05) and r["yield_implied"] == pytest.approx(0.015)
+
+
+def test_spike_finds_one_big_day_and_the_month_without_it():
+    import numpy as np
+    import pandas as pd
+    from marketlens.engine import vol as V
+    idx = pd.bdate_range("2026-11-02", periods=21)
+    calm = pd.Series(np.tile([0.004, -0.004], 11)[:21], index=idx)
+    assert V.spike(calm)["spiked"] is False
+    big = calm.copy()
+    big.iloc[19] = 0.03
+    sp = V.spike(big)
+    assert sp["spiked"] and sp["date"] == str(idx[19].date()) and sp["share"] > 0.5
+    assert abs(sp["move"] - np.expm1(0.03)) < 1e-12
+    assert abs(sp["rv_ex"] - big.drop(idx[19]).std() * np.sqrt(252)) < 1e-12 and sp["rv_ex"] < big.std() * np.sqrt(252)
+    assert V.spike(big.head(10)) is None
+
+
+def test_vrp_card_warns_when_one_day_makes_the_month():
+    from marketlens.engine import narrative as N
+    sp = {"date": "2026-11-30", "move": 0.021, "share": 0.45, "rv_ex": 0.12, "spiked": True}
+    c = N.vrp_card("NIFTY", 0.14, 0.18, 0.2, 0.8, "2019", sp)
+    assert "cheap" in c["simple"] and "2026-11-30 (+2.1%)" in c["simple"] and "45%" in c["simple"] and "options are dear" in c["simple"]
+    assert "one day" not in N.vrp_card("NIFTY", 0.14, 0.18, 0.2, 0.8, "2019", dict(sp, spiked=False))["simple"]
+
+
+def test_beat_share_uses_the_bucket_for_days_to_expiry():
+    from marketlens.engine.build import beat_share
+    sc = {"inside_all": 0.7, "buckets": [{"bucket": "1-3 days", "inside": 0.6}, {"bucket": "4-8 days", "inside": 0.75}]}
+    assert abs(beat_share(sc, 5) - 0.25) < 1e-12 and abs(beat_share(sc, 2) - 0.4) < 1e-12
+    assert abs(beat_share(sc, 30) - 0.3) < 1e-12 and beat_share({}, 5) is None

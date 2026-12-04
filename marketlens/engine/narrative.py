@@ -61,7 +61,18 @@ def iv_card(name, iv30, p1y, pall, since, vix=None):
     return {"simple": simple, "analyst": analyst, "tone": tone(p1y)}
 
 
-def vrp_card(name, iv30, rv21, spread_p, rich_share, since):
+def spike_line(name, iv30, sp):
+    """One sentence when last month's movement is mostly one day: what the cheap/rich reading looks like without it."""
+    if not sp or not sp.get("spiked") or iv30 is None:
+        return ""
+    gap = iv30 - sp["rv_ex"]
+    then = ("options are still cheap" if gap < -0.005 else "options are dear" if gap > 0.005 else "options are about fairly priced")
+    return (f" But one day, {sp['date']} ({sp['move'] * 100:+.1f}%), makes up {pct(sp['share'], 0)} of that month's movement. "
+            f"Without it {name} realised {pct(sp['rv_ex'])}, so against the other 20 days {then}. "
+            f"A big day inflates this reading for a month after it; it is not a forecast that the moves continue.")
+
+
+def vrp_card(name, iv30, rv21, spread_p, rich_share, since, spike=None):
     if iv30 is None or rv21 is None:
         return None
     gap = iv30 - rv21
@@ -73,6 +84,7 @@ def vrp_card(name, iv30, rv21, spread_p, rich_share, since):
              f"while the last month realised {pct(rv21)}.")
     else:
         s = f"Options are priced close to how much {name} has really been moving (about {pct(iv30)} a year)."
+    s += spike_line(name, iv30, spike)
     a = (f"IV30 - RV21 = {gap * 100:+.1f} vol points, {ordinal(spread_p)} percentile of the past year. "
          f"Since {since}, IV30 was above the volatility that actually followed over the next 21 sessions on "
          f"{pct(rich_share, 0)} of days: option sellers are usually paid a premium for carrying the risk, "

@@ -308,8 +308,8 @@
       ${kpiLive("Price now", f.num(x.spot, x.spot > 1000 ? 1 : 2), `<span class="chg ${x.chg >= 0 ? "pos" : "neg"}">${f.sgn(x.chg, 2)}%</span> today`)}
       ${kpiLive("Front-expiry IV", x.front ? f.pct(x.iv) : "—", x.front ? `${f.sgn(x.ivChg)} vol pts vs ${x.front.expiry} close${pctTxt(x.ivPct)}${chainAge(x.front)}` : `not read: ${x.why}`)}
       ${kpiLive("30-day IV", x.iv30 !== null ? f.pct(x.iv30) : "—", x.iv30 !== null ? `close-of-day method${pctTxt(x.iv30Pct)}` : `not read live: ${x.iv30Why}`)}
-      ${kpiLive("Premium (IV − realised)", x.vrp !== null ? f.sgn(x.vrp) + " pts" : "—", x.vrp !== null ? `30-day IV now vs realised ${f.pct(x.base.rv21)} at the close${pctTxt(x.vrpPct)}` : "needs a live 30-day IV")}
-      ${kpiLive("Priced move", x.front ? "±" + f.pct(x.move) : "—", x.front ? `${f.num(lo)} – ${f.num(hi)} to ${x.front.expiry}` : "")}
+      ${kpiLive("Premium (IV − realised)", x.vrp !== null ? f.sgn(x.vrp) + " pts" : "—", x.vrp !== null ? `30-day IV now vs realised ${f.pct(x.base.rv21)} at the close${pctTxt(x.vrpPct)}${x.base.spike ? ` · <b>one day</b> (${x.base.spike.date}) is ${f.pct(x.base.spike.share, 0)} of that month: without it ${f.sgn(x.iv30 - x.base.spike.rv_ex)} pts` : ""}` : "needs a live 30-day IV")}
+      ${kpiLive("Priced move", x.front ? "±" + f.pct(x.move) : "—", x.front ? `${f.num(lo)} – ${f.num(hi)} to ${x.front.expiry}${x.front.cost && Number.isFinite(x.front.straddle) ? ` · a buyer at the ask needs beyond ±${f.num(x.front.straddle + x.front.cost.spread_pts / 2, 0)} pts by then` : ""}` : "")}
       ${kpiLive("Cost to act", x.front && x.front.cost ? f.pct(x.front.cost.round_trip, 1) : "—", x.front && x.front.cost
         ? `buying the ${f.num(x.front.atm_strike)} straddle at the ask and selling at the bid: ${f.num(x.front.cost.spread_pts, 1)} pts of ${f.num(x.front.straddle, 1)}${x.front.cost.round_trip > 0.05 ? " · <b>wide</b>: an edge smaller than this is not one" : ""}`
         : "no two-sided quote on both legs")}

@@ -465,9 +465,10 @@ def analyse(wh: Warehouse, inst: U.Instrument, vix: pd.Series, ev_cal: pd.DataFr
 
     # cards
     vix_now = _last(vix) if inst.symbol == "NIFTY" else None
+    spk = V.spike(ret[ret.index <= asof])
     cards = {
         "iv": N.iv_card(inst.symbol, cur("iv30"), iv_p1y, iv_pall, since, vix_now),
-        "vrp": N.vrp_card(inst.symbol, cur("iv30"), cur("rv21"), vrp_p, rich_share, since),
+        "vrp": N.vrp_card(inst.symbol, cur("iv30"), cur("rv21"), vrp_p, rich_share, since, spk),
         "term": N.term_card(inst.symbol, front_iv, back["iv"] if back else None, tn[0]["days"] if tn else None,
                             back["days"] if back else None, evv),
         "skew": N.skew_card(inst.symbol, cur("rr25"), rr_p),
@@ -519,7 +520,7 @@ def analyse(wh: Warehouse, inst: U.Instrument, vix: pd.Series, ev_cal: pd.DataFr
         "buildup": fcard_row["buildup"] if fcard_row else None, "event": (evv or {}).get("cause", "premium") if evv else None,
         "results": up_res["date"] if up_res else None, "comp_p": comp_p,
         "mwpl_util": (rules.get("position_limit") or {}).get("util"), "in_ban": (rules.get("position_limit") or {}).get("in_ban"),
-        "inside": score.get("inside_all"), "changes": changes, "pos52": (spot_now - lo52) / (hi52 - lo52) if hi52 > lo52 else None,
+        "inside": score.get("inside_all"), "beat": beat_share(score, tn[0]["days"] if tn else None), "spike": spk, "changes": changes, "pos52": (spot_now - lo52) / (hi52 - lo52) if hi52 > lo52 else None,
     }
     cols = [c for c in ["close", "iv30", "iv_front", "rv21", "rv5", "rv63", "pk21", "fwd_rv21", "vrp", "rr25",
                         "pcr_oi", "pcr_vol", "opt_oi", "carry", "basis", "fut_oi", "roll_share", "vix",
@@ -692,6 +693,16 @@ def limits_block(limits, sym_data: dict) -> dict:
     return out
 
 
+def beat_share(score: dict, days) -> float | None:
+    """How often the move to expiry went beyond the priced move, on past days this far from expiry (the scorecard's bucket), else on all days:
+    the share of days a straddle bought at mid and held to expiry would have paid, before costs."""
+    for b in score.get("buckets") or []:
+        lo, hi = (int(x) for x in b["bucket"].split()[0].split("-"))
+        if days is not None and lo <= days <= hi:
+            return 1 - b["inside"]
+    return 1 - score["inside_all"] if score.get("inside_all") is not None else None
+
+
 def live_base(d: dict) -> dict:
     """What the live layer compares against, per instrument, at the last close: each expiry's ATM IV and priced move
     (live IV is compared with the SAME expiry's close), the near-month future's close and OI (same contract), the
@@ -710,6 +721,8 @@ def live_base(d: dict) -> dict:
         "iv30": (ser.get("iv30") or [])[-252:],
         "vrp": (ser.get("vrp") or [])[-252:],
         "rv21": next((x for x in reversed(ser.get("rv21") or []) if x is not None), None),
+        # when one day carries most of that month's movement: the live premium against the other 20 days as well
+        "spike": (d["headline"]["metrics"].get("spike") if (d["headline"]["metrics"].get("spike") or {}).get("spiked") else None),
         "carry": [x for x in (ser.get("carry") or [])[-252:] if x is not None],
         # the gamma map's participant weights (indices) and its close-of-day net and flip, for the live comparison
         "gamma": ({k: (d.get("gamma") or {}).get(k) for k in ("weights", "net_total", "flip", "call_total", "put_total", "margin", "balanced")}
@@ -750,8 +763,14 @@ def pulse(sym_data: dict, vix: pd.Series, parts: dict, flows: dict) -> list[str]
     if m.get("vrp") is not None:
         out.append(("Options are priced above what NIFTY has actually been moving: the usual state, with sellers paid a premium."
                     if m["vrp"] > 0 else "NIFTY has been moving more than its options price: an unusual state that often comes with stress."))
+        sp = m.get("spike") or {}
+        if sp.get("spiked"):
+            out.append(f"Much of that month's movement is one day: {sp['date']} ({sp['move'] * 100:+.1f}%), {N.pct(sp['share'], 0)} of it. "
+                       f"Without that day NIFTY realised {N.pct(sp['rv_ex'])}, against options at {N.pct(m.get('iv30'))}.")
     if m.get("move"):
-        out.append(f"To the next expiry ({m['move_days']} days) NIFTY options price a move of ±{N.pct(m['move'], 1)}.")
+        out.append(f"To the next expiry ({m['move_days']} days) NIFTY options price a move of ±{N.pct(m['move'], 1)}: "
+                   f"a straddle bought now pays only beyond that, plus the spread"
+                   + (f"; the move got there on {N.pct(m['beat'], 0)} of past days this far from expiry." if m.get("beat") is not None else "."))
     hot = sorted([d["headline"]["metrics"] for d in sym_data.values() if d.get("headline")],
                  key=lambda x: -(x.get("iv_p1y") or 0))
     hot = [x for x in hot if (x.get("iv_p1y") or 0) >= 0.85][:4]
