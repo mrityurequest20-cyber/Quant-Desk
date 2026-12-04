@@ -121,7 +121,7 @@
     [/^What has predicted the day/, "Every reading known before the open, scored on whether it predicted NIFTY's move from the open to the close: before the cut-off (where it was fitted) and after it (where it was judged).",
       "Only the 'after' column counts. A hit rate inside the coin-flip band is no better than guessing. When a factor beats the band, the verdict says so.",
       "A reading that fails here can still matter on a day with a real shock; it just has not paid on average."],
-    [/^Before the open/, "The morning's pre-market picture, shown on Market pulse until the close.", "Open the Pre-market page for the cues, the range and the record.", ""],
+    [/^Before the open/, "The morning's pre-market picture, shown on Today until the close.", "Open the Pre-market page for the cues, the range and the record.", ""],
     // ---------------- market pulse ----------------
     [/^Today in plain words/, "A few sentences on the whole market today, written from the numbers on this page.",
       "Read it first: it names what is unusual today (fear gauge, the instruments whose options moved most, positions, money flows). Each claim links back to a card below.",

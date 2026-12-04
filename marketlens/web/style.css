@@ -66,6 +66,10 @@ button { font: inherit; color: inherit; }
 .nav a { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border-radius: 8px; color: var(--text-2); font-size: 13.5px; }
 .nav a:hover { background: var(--surface-2); color: var(--text); }
 .nav a.on { background: var(--chip-normal); color: var(--text); font-weight: 600; }
+.nav-more > summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; }
+.nav-more > summary::-webkit-details-marker { display: none; }
+.nav-more > summary::after { content: "+"; font-size: 13px; }
+.nav-more[open] > summary::after { content: "−"; }
 .nav .tag { font-size: 11px; color: var(--text-3); font-family: var(--mono); }
 
 .main { min-width: 0; }
