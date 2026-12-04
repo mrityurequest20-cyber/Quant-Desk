@@ -444,6 +444,23 @@ def realised(spot: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+SPIKE_SHARE = 0.30          # one session of 21 carrying this much of the month's variance (an even month: about 5%)
+
+
+def spike(ret: pd.Series, w: int = 21) -> dict | None:
+    """Is last month's realised vol mostly one day? The largest squared return's share of the w-session variance, the day, its move,
+    and RV over the other w-1 sessions (same annualisation as realised()). None without a full window."""
+    r = ret.dropna().tail(w)
+    if len(r) < int(w * 0.8):
+        return None
+    dev = (r - r.mean()) ** 2
+    top = dev.idxmax()
+    share = float(dev.max() / dev.sum()) if dev.sum() > 0 else 0.0
+    rest = r.drop(top)
+    return {"date": str(pd.Timestamp(top).date()), "move": float(np.expm1(r[top])), "share": share,
+            "rv_ex": float(rest.std() * np.sqrt(252)), "spiked": share >= SPIKE_SHARE}
+
+
 def cone(rv: pd.DataFrame, windows=(5, 10, 21, 63, 126, 252)) -> list[dict]:
     """The volatility cone: for each window, the distribution of realised vol over history and where today sits."""
     rows = []

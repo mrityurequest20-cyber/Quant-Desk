@@ -1254,8 +1254,9 @@ function symOverview(el, d, u, pos52) {
     <div class="grid g4" style="margin-top:16px">
       ${kpi({ label: "Options price (IV 30d)", value: pct(m.iv30), p: m.iv_p1y, lo: "cheap", hi: "expensive", foot: `5-day change ${vp(m.iv30_chg5)} vol pts` })}
       ${kpi({ label: "Actual movement (21d)", value: pct(m.rv21), p: m.rv_p, lo: "quiet", hi: "wild", foot: `≈ ${pct(m.rv21 / Math.sqrt(252), 2)} a day` })}
-      ${kpi({ label: "Premium (IV − RV)", value: vp(m.vrp), unit: "vol pts", p: m.vrp_p, lo: "options cheap", hi: "options rich" })}
-      ${fin(m.move) ? kpi({ label: "Priced move to expiry", value: "±" + pct(m.move, 1), unit: `${m.move_days}d`, foot: `≈ ±${num(h.spot * m.move, h.spot > 1000 ? 0 : 1)} · inside ${pct(m.inside, 0)} historically` })
+      ${kpi({ label: "Premium (IV − RV)", value: vp(m.vrp), unit: "vol pts", p: m.vrp_p, lo: "options cheap", hi: "options rich",
+        foot: m.spike && m.spike.spiked && fin(m.iv30) ? `<b>one day</b> (${esc(m.spike.date)}, ${(m.spike.move * 100).toFixed(1)}%) is ${pct(m.spike.share, 0)} of the month · without it ${vp(m.iv30 - m.spike.rv_ex)}` : "" })}
+      ${fin(m.move) ? kpi({ label: "Priced move to expiry", value: "±" + pct(m.move, 1), unit: `${m.move_days}d`, foot: `buyer's breakeven ≈ ±${num(h.spot * m.move, h.spot > 1000 ? 0 : 1)} + spread${fin(m.beat) ? ` · beaten on ${pct(m.beat, 0)} of past days` : ` · inside ${pct(m.inside, 0)} historically`}` })
         : kpi({ label: "Priced move to expiry", value: "—", foot: `no clean reading today · inside ${pct(m.inside, 0)} historically` })}
     </div>
     <div class="grid g3" style="margin-top:16px">
