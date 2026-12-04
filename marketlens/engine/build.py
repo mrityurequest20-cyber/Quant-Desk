@@ -949,6 +949,37 @@ def eventlib_block(news: Path | None, data: dict, out: Path, say=print) -> None:
         say(f"  event library: FAILED {type(e).__name__}: {e}")
 
 
+def why_block(data: dict, out: Path, say=print, fetch=None) -> None:
+    """Why it moved (news/why.py): the day's biggest movers, each with the share of its move the market made and the
+    headlines that name it since the previous close (a Google News search per mover, at build time, because the day's
+    own stories are labelled only after this build). Writes why_moved.json. The news is extra: it never stops the build."""
+    try:
+        import requests
+        from ..news import corpus as NC, why as WY
+        pdir = out / "panels"
+        panels, kinds = {}, {}
+        for sym, d in data.items():
+            f = pdir / f"{U.slug(sym)}.parquet"
+            if f.exists():
+                p = pd.read_parquet(f)
+                p.index = pd.to_datetime(p.index)
+                panels[sym], kinds[sym] = p, d["meta"]["kind"]
+        if fetch is None:
+            sess = requests.Session()
+            fetch = lambda s, q, a, b: NC.fetch_gnews(sess, s, q, a, b)     # noqa: E731
+        res = WY.explain(panels, kinds, NC.queries(), fetch, say=say)
+        for r in res["rows"]:
+            if not r["items"]:
+                r["line"] = WY.line(r)
+        res["built"] = pd.Timestamp.now(tz="Asia/Kolkata").strftime("%Y-%m-%d %H:%M IST")
+        (out / "why_moved.json").write_text(json.dumps(clean(res), separators=(",", ":"), default=str))
+        found = sum(1 for r in res["rows"] if r["items"])
+        say(f"  why it moved: {len(res['rows'])} movers, {found} with headlines, "
+            f"{sum(1 for r in res['rows'] if not r['items'] and r['why'] == 'market')} moved with the market")
+    except Exception as e:                          # noqa: BLE001
+        say(f"  why it moved: FAILED {type(e).__name__}: {e}")
+
+
 def trackrecord_block(out: Path, say=print) -> None:
     """The track record (engine/trackrecord.py): each reading the app prints, checked on sessions after the split only,
     pooled over every instrument and for NIFTY alone, plus the pre-market model's own record. Written to trackrecord.json."""
@@ -1029,6 +1060,8 @@ def build(warehouse: Path, out: Path, symbols: list[str] | None = None, say=prin
     premarket_block(wh, data, overview, out, say)
     trackrecord_block(out, say)
     eventlib_block(news, data, out, say)
+    if news is not None:                            # the nightly build (with its news folder) searches; a local build does not
+        why_block(data, out, say)
     # MCX commodities' public side: the international benchmarks they track (engine/commodities.py), own file
     try:
         from . import commodities as CMD
