@@ -18,6 +18,7 @@ Everything here is public exchange data. Nothing licensed (broker feeds) is read
 from __future__ import annotations
 
 import json
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -39,11 +40,33 @@ TABLES = ("fo_bhav", "fo_stock_opts", "fo_stock_far", "cm_bhav", "global_daily",
           "fii_dii", "corp_events", "nse_holidays", "gift_nifty")
 
 
+def _release(tries: int = 4, sleep=None) -> dict:
+    """The warehouse release's listing. With a token in the environment (GH_TOKEN / GITHUB_TOKEN, as in the workflows) the call is
+    authenticated: anonymous calls share a 60-an-hour limit per address, which hosted runners exhaust (1 Dec 2026: "HTTP 403: rate
+    limit exceeded" cost a night's build). The token goes to api.github.com only and never follows a redirect. A rate refusal or a
+    server error is retried with a growing wait."""
+    import os
+    import time
+    sleep = sleep or time.sleep
+    tok = (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
+    for i in range(tries):
+        req = urllib.request.Request(RELEASE_API, headers={"Accept": "application/vnd.github+json", "User-Agent": "marketlens-fetch"})
+        if tok:
+            req.add_unredirected_header("Authorization", "Bearer " + tok)
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code not in (403, 429, 500, 502, 503, 504) or i == tries - 1:
+                raise
+            sleep(30 * (i + 1))
+    raise RuntimeError("unreachable")
+
+
 def fetch(dest: Path, tables=TABLES, workers: int = 8) -> int:
     """Download the public warehouse tables (GitHub release assets) into dest. Returns the number fetched."""
     dest.mkdir(parents=True, exist_ok=True)
-    with urllib.request.urlopen(RELEASE_API, timeout=60) as r:
-        assets = json.load(r)["assets"]
+    assets = _release()["assets"]
     want = [a for a in assets if a["name"].rsplit("_", 1)[0] in tables]
 
     def one(a):
