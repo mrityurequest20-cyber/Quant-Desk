@@ -8,8 +8,8 @@ fills are priced from whichever feed the relay shows.
 
 | Segment | 1st | 2nd | 3rd | Last resort |
 |---|---|---|---|---|
-| Indices, NSE cash, NSE futures | Kite | **Angel One** | — | Kotak (until `KOTAK_POLL` goes off) |
-| Index and stock **options** | Kite (full mode: the bid and offer) | **Angel One** (FULL quote: a book too) | — | Kotak (last price only, until `KOTAK_POLL` goes off) |
+| Indices, NSE cash, NSE futures | Kite | **Angel One** | — | Kotak (backup) |
+| Index and stock **options** | Kite (full mode: the bid and offer) | **Angel One** (FULL quote: a book too) | — | Kotak (backup, last price only) |
 | **MCX options** (`mopt`) | **Fyers** | Kite | — | Kotak |
 | **Currency options** (`copt`) | **Angel One** | Fyers | Kite | Kotak |
 | **MCX** commodities | **Fyers** | Kite | — | Kotak |
@@ -31,8 +31,8 @@ index spots, every F&O stock's cash price, futures, and option windows around th
 under the desk's own names. Tiers share one rate limit (3 a second, 60 a minute, 50 instruments a call): every cycle the spots,
 futures, stock prices and index option windows; then the stock option windows in rotation. A rate refusal halves the per-minute
 budget instead of ending the day (three end it). The relay checks Kite against Angel One when Angel One's price is fresh, else
-Kotak's. Kotak's poller stays on (`KOTAK_POLL: "on"` in wrangler.jsonc) until Angel One's NSE feed has proved itself live; then
-the switch goes `"off"`. Before going live, run **Actions > Angel One mapping check** (no login): it lists any desk name the
+Kotak's. **Kotak stays on as the last-resort backup** (owner, 4 Dec 2026: "keep Kotak as backup"; `KOTAK_POLL: "on"` in
+wrangler.jsonc). `KOTAK_POLL: "off"` would stop it, but that is the owner's call. Before going live, run **Actions > Angel One mapping check** (no login): it lists any desk name the
 master does not carry.
 
 **Why this split:**

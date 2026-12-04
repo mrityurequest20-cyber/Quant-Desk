@@ -441,8 +441,8 @@ export class LiveBoard {
 		});
 	}
 
-	// Kotak polls only with its key AND while KOTAK_POLL is not "off" (owner, 30 Nov 2026: Angel One, not Kotak, is the second source; the switch goes off
-	// once Angel One's NSE feed has proved itself). Positions and the agreement tally do not depend on it: they also run from Kite's pushes.
+	// Kotak polls only with its key AND while KOTAK_POLL is not "off" (owner, 30 Nov 2026: Angel One, not Kotak, is the second source; 4 Dec 2026, owner:
+	// "keep Kotak as backup", so it stays on as the last resort). Positions and the agreement tally do not depend on it: they also run from Kite's pushes.
 	kotakConfigured() { return String(this.env.KOTAK_CONSUMER_KEY || "").trim().length >= 10 && String(this.env.KOTAK_POLL || "on").trim().toLowerCase() !== "off"; }
 
 	// Drop what has not been seen for 4 days (an expired weekly option, a retired symbol), so the board cannot fill for good. A weekend's last prices stay, showing their age.
