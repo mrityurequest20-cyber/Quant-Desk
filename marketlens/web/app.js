@@ -224,7 +224,7 @@ const CAL_EVENT = { india_gdp: "growth_data", india_iip: "growth_data", india_cp
   us_cpi: "us_global_macro_data", us_jobs: "us_global_macro_data", fomc: "fed_us_rates", budget: "budget_fiscal_tax" };
 async function pagePicture(app, ov) {
   $("#crumbs").textContent = "Today";
-  const [EL, P, N, TV] = await Promise.all([eventLib(), premarketData(), newsData(), trackVerdicts()]);
+  const [EL, P, N, TV, WM] = await Promise.all([eventLib(), premarketData(), newsData(), trackVerdicts(), whyMoved()]);
   const sc = ov.screener || [], by = Object.fromEntries(sc.map((x) => [x.symbol, x]));
   const pc = (v, d = 2) => (fin(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(d)}%` : "—");
   const libBy = {};
@@ -244,8 +244,14 @@ async function pagePicture(app, ov) {
   const newsOn = (sym) => {
     const live = intel.filter((c) => (c.on || []).some((o) => o.symbol === sym)).slice(0, 2).map((c) => `<span class="muted">live:</span> ${esc(c.title)} <span class="chip">${esc(evName(c.label.kind))}</span>`);
     const lib = ((EL && EL.today) || []).filter((r) => r.symbol === sym).slice(0, 2 - live.length).map((r) => `<span class="muted">${esc(r.date)}:</span> ${esc(r.title)} <span class="chip">${esc(evName(r.event_type))}</span>`);
-    return [...live, ...lib];
+    // why it moved (news/why.py): the build's own search for each mover, so the night's movers have their story before it is labelled
+    const w = whyOf(sym), seen = new Set([...live, ...lib]);
+    const found = w ? (w.items || []).slice(0, Math.max(0, 2 - live.length - lib.length)).map((i) => `${i.link ? `<a href="${esc(i.link)}" target="_blank" rel="noopener">${esc(i.t)}</a>` : esc(i.t)} <span class="muted">· ${esc(i.pub || "")}</span>`).filter((x) => !seen.has(x)) : [];
+    const out = [...live, ...lib, ...found];
+    if (w && w.why === "market" && out.length) out.push(`<span class="muted">most of the move was the market's: NIFTY's day × its beta = ${pc(w.market, 1)}</span>`);
+    return out;
   };
+  const whyOf = (sym) => (WM && WM.asof === ov.asof ? (WM.rows || []).find((r) => r.symbol === sym) : null);
   const movers = sc.filter((x) => fin(x.chg)).sort((a, b) => Math.abs(b.chg) - Math.abs(a.chg)).slice(0, 6);
   const changeOf = (sym) => ((ov.changes || []).find((c) => c.symbol === sym) || {}).text;
   // 4. coming up, and what that kind of event did before
@@ -278,10 +284,10 @@ async function pagePicture(app, ov) {
     <div class="grid g2">
     ${card({ title: "The market now", cls: "span2", body: `<ul class="story">${now.map((l) => `<li>${l}</li>`).join("")}</ul>${P && pmFresh(P) && (P.lines || []).length ? `<p class="small muted" style="margin-top:6px">Before the open: ${esc(P.lines[0])}</p>` : ""}` })}
     ${card({ title: "Reading the picture", cls: "span2", simple: "A few plain readings that join the market and the news. They say how big and how priced, never which way.", body: reads.length ? `<ul class="story">${reads.map((r) => `<li>${r}</li>`).join("")}</ul>` : `<p class="muted">Nothing stands out.</p>` })}
-    ${card({ title: "What moved, and the news on it", cls: "span2", hint: "the biggest moves on the day, each with the news labelled on it",
+    ${card({ title: "What moved, and the news on it", cls: "span2", hint: "the biggest moves on the day, each with the news on it: labelled stories first, then the night's own search for headlines naming it; when there is none, whether the market moved it",
       body: `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Instrument</th><th>Move</th><th>Futures</th><th>What changed</th><th>News on it</th></tr></thead><tbody>
         ${movers.map((x) => { const n = newsOn(x.symbol); return `<tr><td><a href="#/sym/${esc(x.slug || x.symbol)}">${esc(x.symbol)}</a></td><td class="num">${pc(x.chg)}</td><td>${esc(x.buildup || "—")}</td>
-          <td class="small" style="white-space:normal;min-width:180px">${esc(changeOf(x.symbol) || "")}</td><td class="small" style="white-space:normal;min-width:260px">${n.length ? n.join("<br>") : `<span class="muted">no labelled news on it: a move without a story in the feed</span>`}</td></tr>`; }).join("")}</tbody></table></div>` })}
+          <td class="small" style="white-space:normal;min-width:180px">${esc(changeOf(x.symbol) || "")}</td><td class="small" style="white-space:normal;min-width:260px">${n.length ? n.join("<br>") : `<span class="muted">${esc((whyOf(x.symbol) || {}).line || "no labelled news on it: a move without a story in the feed")}</span>`}</td></tr>`; }).join("")}</tbody></table></div>` })}
     ${card({ title: "News in play", cls: "span2", hint: "the live labelled headlines, with what that kind of news has done",
       body: intel.length ? `<ul class="story">${intel.slice(0, 6).map((c) => { const o = c.on[0] || {}; return `<li><span class="chip">${esc(evName(c.label.kind))}</span> ${esc(c.title)}<div class="small muted">${esc(o.symbol || "")}${o.view === "up" ? " reads positive" : o.view === "down" ? " reads negative" : ""}${fin(o.big) ? ` · big move after ${pct(o.big, 0)} of the time` : ""}${fin(o.beat_priced) ? ` · beat what options priced ${pct(o.beat_priced, 0)}` : ""}${o.next5 && fin(o.next5.up) ? ` · next 5 days up ${pct(o.next5.up, 0)}` : ""}</div></li>`; }).join("")}</ul><div style="margin-top:6px"><a class="small" href="#/news">Every card, with the closest past headlines →</a></div>`
         : `<p class="muted small">The live cards appear here with your live key during the day (they follow each news digest). ${((ov.news_top || []).filter((x) => x.heat === "flaring").length) ? "Flaring now: " + ov.news_top.filter((x) => x.heat === "flaring").map((x) => `<a href="#/news/${x.id}">${esc(x.name)}</a>`).join(", ") + "." : ""}</p>` })}
@@ -947,6 +953,7 @@ function pageSituation(app, N, id) {
     series: [{ name: "Stories", type: "bar", data: w.map((x) => x[1]), itemStyle: { color: t.s1 } }] });
 }
 // ---------------------------------------------------------------- the event library (news/eventlib.py)
+async function whyMoved() { try { return await getJSON("data/why_moved.json"); } catch (e) { return null; } }
 async function eventLib() { try { return await getJSON("data/eventlib.json"); } catch (e) { return null; } }
 const EV_NAMES = { results_beat: "Results: read as a beat", results_miss: "Results: read as a miss", rbi_policy: "RBI policy",
   rbi_regulation_liquidity: "RBI regulation and liquidity", sebi_market_rules: "SEBI market rules", fed_us_rates: "Fed and US rates",
