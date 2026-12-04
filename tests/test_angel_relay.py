@@ -70,3 +70,22 @@ def test_the_routes_put_angel_one_second_for_every_nse_segment_in_both_tables():
         assert routes[seg][:2] == ["z", "a"]
     wr = (ROOT / "wrangler.jsonc").read_text()
     assert '"KOTAK_POLL": "on"' in wr
+
+
+def test_the_stored_daily_tally_keeps_angel_ones_coverage(tmp_path):
+    """The per-day tally is cleaned on every restore; until 4 Dec 2026 the cleaning kept only Kite's and Kotak's buckets, so each
+    finished day lost Angel One's. It is kept now, and a day without one is unchanged."""
+    d = tmp_path / "c"
+    d.mkdir()
+    for f in ("live.js", "livecore.js", "kotak.js", "series.js", "paper.js", "news.js", "alertbook.js", "mcxhist.js", "posbook.js", "candles.js", "routes.js"):
+        shutil.copyfile(ROOT / "deploy" / "cloudflare" / f, d / ("live.mjs" if f == "live.js" else f))
+    (d / "package.json").write_text('{"type": "module"}', encoding="utf-8")
+    (d / "run.mjs").write_text('import { cleanAgree } from "./live.mjs";\n'
+                               'const day = { day: "2026-12-03", cycles: 5, peak: { z: { eq: 3 }, k: { eq: 2 }, a: { eq: 236, opt: 1052 } } };\n'
+                               'const old = { day: "2026-11-27", cycles: 5, peak: { z: { eq: 3 }, k: { eq: 2 } } };\n'
+                               'console.log(JSON.stringify(cleanAgree({ days: { "2026-12-03": day, "2026-11-27": old } })));\n', encoding="utf-8")
+    r = subprocess.run(["node", "run.mjs"], cwd=d, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    assert out["days"]["2026-12-03"]["peak"]["a"] == {"eq": 236, "opt": 1052}
+    assert out["days"]["2026-11-27"]["peak"] == {"z": {"eq": 3}, "k": {"eq": 2}}
