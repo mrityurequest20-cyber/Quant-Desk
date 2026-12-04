@@ -27,9 +27,15 @@ from . import student as SM
 PROVIDERS = {
     "groq": {"base": "https://api.groq.com/openai/v1", "env": "GROQ_KEY", "rpm": 25, "tpm": 7500,
              "models": ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "meta-llama/llama-4-maverick-17b-128e-instruct", "qwen/qwen3-32b"]},
-    "nvidia": {"base": "https://integrate.api.nvidia.com/v1", "env": "NVIDIA_KEY", "rpm": 30, "timeout": 240,
+    "nvidia": {"base": "https://integrate.api.nvidia.com/v1", "env": "NVIDIA_KEY", "rpm": 25, "timeout": 240,
                "models": ["meta/llama-3.3-70b-instruct", "nvidia/llama-3.3-nemotron-super-49b-v1.5", "nvidia/llama-3.1-nemotron-70b-instruct",
                           "deepseek-ai/deepseek-v3.1", "qwen/qwen3-235b-a22b"]},
+    # the same free NVIDIA key, asked for its strongest open models (4 Dec 2026: Llama-70B graded 74% on event type
+    # against Opus, no better than Haiku). Its own label file and its own grade, so the vote trusts it only as far as
+    # it earns; the two share the key's rate limit (about 40 a minute), so each takes part of it.
+    "nvidia_big": {"base": "https://integrate.api.nvidia.com/v1", "env": "NVIDIA_KEY", "rpm": 12, "timeout": 300,
+                   "models": ["deepseek-ai/deepseek-v3.1", "qwen/qwen3-235b-a22b", "deepseek-ai/deepseek-v3.1-terminus",
+                              "moonshotai/kimi-k2-instruct", "meta/llama-3.1-405b-instruct"]},
     "gemini": {"base": "https://generativelanguage.googleapis.com/v1beta/openai", "env": "GEMINI_KEY", "rpm": 8, "timeout": 180,
                "models": ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"]},
     "ollama": {"base": "https://ollama.com/v1", "env": "OLLAMA_KEY", "rpm": 20,

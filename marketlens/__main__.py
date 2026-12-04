@@ -427,7 +427,7 @@ def _news_deep(a) -> int:
     and its report as deep_<candidate>.*. select: of the candidates trained, the best on the held-out stories becomes
     student_deep.tar.gz if it passes the gate; deep_report.json says what was chosen and why."""
     import tarfile
-    from .news import corpus as NC, deep as ND, label as NL, student as SM
+    from .news import corpus as NC, deep as ND, label as NL, student as SM, teachers as NT
     a.out.mkdir(parents=True, exist_ok=True)
     store = None
     if a.release:
@@ -437,7 +437,7 @@ def _news_deep(a) -> int:
         if a.mode == "train":
             cs.pull(a.corpus, [n for n in cs.assets() if n.endswith(".parquet")])
         names = store.assets()
-        want = {"labels_haiku.jsonl", "labels_opus.jsonl", "student.joblib", *(f"labels_{p}.jsonl" for p in ("groq", "nvidia", "gemini", "ollama"))}
+        want = {"labels_haiku.jsonl", "labels_opus.jsonl", "student.joblib", *(f"labels_{p}.jsonl" for p in NT.PROVIDERS)}
         if a.mode == "select":
             want = {n for n in names if n.startswith("deep_") and n.endswith(".json")} | {"student_report.json"}
         store.pull(a.out, [n for n in names if n in want])
