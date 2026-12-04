@@ -39,10 +39,13 @@ jobs:
           mkdir _site && git archive FETCH_HEAD | tar -x -C _site
       - name: GIFT NIFTY and the overnight cues, through the model
         run: python -m marketlens premarket --site _site
-      - name: Publish (only if a snapshot was written)
+      - name: Publish (only if a snapshot was written), and write the call into the forecast ledger
+        env:
+          GH_TOKEN: ${{ github.token }}          # the lens-ledger release (marketlens/ledger.py): the last snapshot before the open stays
         run: |
           if [ -f _site/data/premarket.json ] && [ "$(git show FETCH_HEAD:data/premarket.json 2>/dev/null | sha256sum)" != "$(sha256sum < _site/data/premarket.json)" ]; then
             PUSH_LEASE="$LEASE" deploy/push-dir.sh _site marketlens-site "MarketLens pre-market $(date '+%F %H:%M')"
+            python -m marketlens ledger --site _site --kind pre
           else
             echo "no new snapshot"
           fi

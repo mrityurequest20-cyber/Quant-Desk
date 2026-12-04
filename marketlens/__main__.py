@@ -72,6 +72,14 @@ def main(argv=None) -> int:
     kp = sub.add_parser("keep-premarket", help="carry today's pre-market brief (from the published site) into a freshly built site")
     kp.add_argument("--old", type=Path, required=True, help="data/premarket.json as currently published (may be missing)")
     kp.add_argument("--site", type=Path, required=True, help="the newly assembled site folder")
+    lg = sub.add_parser("ledger", help="write today's pre-market call or closing readings into the forecast ledger (the lens-ledger release)")
+    lg.add_argument("--site", type=Path, required=True, help="the site folder (data/premarket.json for pre, data/live_base.json for close)")
+    lg.add_argument("--kind", choices=("pre", "close"), required=True)
+    lg.add_argument("--release", default="lens-ledger", help="the release holding the ledger; empty to write only locally")
+    lg.add_argument("--work", type=Path, default=None, help="a folder for the month file (default: _ledger next to the site)")
+    ls = sub.add_parser("ledger-score", help="score the ledger: priced range, buyer's straddle proxy and up days (read-only)")
+    ls.add_argument("--dir", type=Path, required=True, help="a folder of ledger_*.jsonl (download it from the lens-ledger release)")
+    ls.add_argument("--sym", default="NIFTY")
     s = sub.add_parser("site", help="assemble the static site: the web app plus a data folder")
     s.add_argument("--data", type=Path, required=True)
     s.add_argument("--out", type=Path, required=True)
@@ -94,6 +102,18 @@ def main(argv=None) -> int:
         print(json.dumps(NC.stats(c), indent=1))
         if store:
             store.push(a.dest, c.files())
+        return 0
+    if a.cmd == "ledger":
+        from .ledger import run as ledger_run
+        ledger_run(a.site, a.kind, release=a.release or None, work=a.work)
+        return 0
+    if a.cmd == "ledger-score":
+        from . import ledger as LG
+        rows = [r for f in sorted(a.dir.glob("ledger_*.jsonl")) for r in LG.read(f)]
+        res = LG.score(rows, a.sym)
+        print(json.dumps({k: v for k, v in res.items() if k != "rows"}, indent=1))
+        for d in res["rows"]:
+            print(" ", json.dumps(d))
         return 0
     if a.cmd == "keep-premarket":
         from .premarket import keep

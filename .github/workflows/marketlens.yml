@@ -106,3 +106,11 @@ jobs:
           git fetch --depth 1 origin marketlens-site 2>/dev/null && git show FETCH_HEAD:data/premarket.json > _premarket.json 2>/dev/null || true
           python -m marketlens keep-premarket --old _premarket.json --site _lens
           deploy/push-dir.sh _lens marketlens-site "MarketLens data $(date +%F)"
+      - name: Write the closing readings into the forecast ledger (the lens-ledger release; public data only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # today's morning call too, if the site carries it (keep-premarket only carries a brief stamped today): a second copy of what
+          # the pre-market job wrote, so a day whose morning write failed is still on record
+          python -m marketlens ledger --site _lens --kind pre
+          python -m marketlens ledger --site _lens --kind close
