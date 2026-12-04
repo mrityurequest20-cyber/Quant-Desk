@@ -357,7 +357,11 @@ function cleanDay(d) {
 	const out = { day: d.day };
 	for (const k of AGREE_KEYS) { const v = Number(d[k]); out[k] = Number.isFinite(v) && v >= 0 ? v : 0; }
 	out.peak = { z: {}, k: {} };
-	for (const src of ["z", "k"]) for (const [g, n] of Object.entries(d.peak && d.peak[src] && typeof d.peak[src] === "object" ? d.peak[src] : {})) if (/^[a-z]{1,6}$/.test(g) || g === "other") { const v = Number(n); if (Number.isFinite(v) && v >= 0) out.peak[src][g] = v; }
+	if (d.peak && d.peak.a && typeof d.peak.a === "object") out.peak.a = {};           // Angel One's bucket, kept once it exists (it was dropped on each restore)
+	for (const src of ["z", "a", "k"]) {
+		if (!out.peak[src]) continue;
+		for (const [g, n] of Object.entries(d.peak && d.peak[src] && typeof d.peak[src] === "object" ? d.peak[src] : {})) if (/^[a-z]{1,6}$/.test(g) || g === "other") { const v = Number(n); if (Number.isFinite(v) && v >= 0) out.peak[src][g] = v; }
+	}
 	return out;
 }
 export function cleanAgree(raw) {                       // storage is not trusted: a malformed tally is dropped, not shown

@@ -190,7 +190,8 @@ def test_the_collect_wide_crons_match_the_workflows_own_schedule():
 KEEPALIVE = r"""
 import worker from "./worker.mjs";
 const gh = [];
-globalThis.fetch = async (url, init) => { gh.push(String(url).split("/workflows/")[1]); return new Response(null, { status: 204 }); };
+// only workflow dispatches are the test's business; other calls (the alerts' site files, since alerts run without a phone topic) answer 404
+globalThis.fetch = async (url, init) => { const u = String(url); if (!u.includes("/workflows/")) return new Response("{}", { status: 404 }); gh.push(u.split("/workflows/")[1]); return new Response(null, { status: 204 }); };
 console.log = () => {};
 const secrets = { LIVE_INGEST_TOKEN: "i".repeat(30), LIVE_READ_TOKEN: "r".repeat(30), KOTAK_CONSUMER_KEY: "k".repeat(20), GH_DISPATCH_TOKEN: "t0k" };
 const stub = (need) => ({ idFromName: () => "b", get: () => ({ fetch: async (u) => new Response(JSON.stringify(String(u).endsWith("needs-universe") ? { need } : { ok: true })) }) });

@@ -42,7 +42,11 @@ export async function runAlerts(event, env, deps = {}, log = console.log) {
 	const nowMs = event.scheduledTime ?? Date.now();
 	const w = windows(nowMs);
 	if (!(w.nse || w.mcx || w.eod)) return { ran: false, why: "outside market hours" };
-	if (!env.LIVE || !String(env.NTFY_TOPIC || "").trim()) return { ran: false, why: "no live relay or no ntfy topic" };
+	if (!env.LIVE) return { ran: false, why: "no live relay" };
+	// Alerts are evaluated and recorded (the app's Alerts page and its browser notifications read the record) whether or not a phone
+	// topic is set; only the ntfy push needs NTFY_TOPIC. Until 4 Dec 2026 a missing topic silently skipped everything: the RBI-day
+	// big moves of AXISBANK (10:16 IST) and KOTAKBANK (10:20) were never recorded.
+	const push = !!String(env.NTFY_TOPIC || "").trim();
 	const fetchFn = deps.fetch || fetch;
 	const stub = env.LIVE.get(env.LIVE.idFromName("board"));
 	const [ov, snap, state] = await Promise.all([
@@ -69,10 +73,12 @@ export async function runAlerts(event, env, deps = {}, log = console.log) {
 	const res = await stub.fetch("https://live/alerts/sent", { method: "POST", body: JSON.stringify({ alerts }) });
 	const fresh = new Set(res.ok ? (await res.json()).fresh || [] : []);
 	let sent = 0;
-	for (const a of alerts.filter((x) => fresh.has(x.key)).slice(0, 8)) {          // never a flood: eight a firing at most
-		const r = await pushNtfy(env, { sev: a.sev, check: "MARKET", title: a.title, body: a.body, link: "" });
-		if (r.ok) sent += 1;
+	if (push) {
+		for (const a of alerts.filter((x) => fresh.has(x.key)).slice(0, 8)) {      // never a flood: eight a firing at most
+			const r = await pushNtfy(env, { sev: a.sev, check: "MARKET", title: a.title, body: a.body, link: "" });
+			if (r.ok) sent += 1;
+		}
 	}
-	log(`marketlens alerts ${w.day} ${w.hhmm}: ${alerts.length} due, ${fresh.size} new, ${sent} pushed`);
-	return { ran: true, n: alerts.length, fresh: fresh.size, sent };
+	log(`marketlens alerts ${w.day} ${w.hhmm}: ${alerts.length} due, ${fresh.size} new, ${push ? sent + " pushed" : "recorded only (no NTFY_TOPIC: no phone push)"}`);
+	return { ran: true, n: alerts.length, fresh: fresh.size, sent, ...(push ? {} : { push: false }) };
 }
