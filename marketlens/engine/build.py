@@ -482,9 +482,10 @@ def analyse(wh: Warehouse, inst: U.Instrument, vix: pd.Series, ev_cal: pd.DataFr
                                     score.get("inside_all"), score.get("n", 0), score.get("since", since))
     cards = {k: v for k, v in cards.items() if v}
 
-    # the story: the most unusual readings first
+    # the story: the most unusual readings first. IV against last month's movement ("options cheap / dear") stays on its card but
+    # out of the story: on the track record it has no edge over the base rate about the next month (owner review, 4 Dec 2026)
     ranked = sorted([(abs((p if p is not None else .5) - .5), k) for k, p in
-                     [("iv", iv_p1y), ("vrp", vrp_p), ("skew", rr_p), ("realised", rv_p), ("oi", pcr_p),
+                     [("iv", iv_p1y), ("skew", rr_p), ("realised", rv_p), ("oi", pcr_p),
                       ("futures", carry_p)] if k in cards], reverse=True)
     story = [cards["move"]["simple"]] if "move" in cards else []
     story += [cards[k]["simple"] for _, k in ranked[:3]]
@@ -761,8 +762,9 @@ def pulse(sym_data: dict, vix: pd.Series, parts: dict, flows: dict) -> list[str]
                    f"({N.ordinal(vp)} percentile). The market expects NIFTY to move about "
                    f"{v.iat[-1] / 100 / math.sqrt(252) * 100:.2f}% a day over the next month.")
     if m.get("vrp") is not None:
-        out.append(("Options are priced above what NIFTY has actually been moving: the usual state, with sellers paid a premium."
-                    if m["vrp"] > 0 else "NIFTY has been moving more than its options price: an unusual state that often comes with stress."))
+        out.append(("Options price more movement than NIFTY has made over the last month." if m["vrp"] > 0 else
+                    "NIFTY has moved more over the last month than its options now price.")
+                   + " That describes today's price, not a trade: on the track record it says nothing about the next month.")
         sp = m.get("spike") or {}
         if sp.get("spiked"):
             out.append(f"Much of that month's movement is one day: {sp['date']} ({sp['move'] * 100:+.1f}%), {N.pct(sp['share'], 0)} of it. "

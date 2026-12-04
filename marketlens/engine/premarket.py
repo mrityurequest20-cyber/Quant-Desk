@@ -24,6 +24,7 @@ import math
 import numpy as np
 import pandas as pd
 
+from .narrative import ordinal
 from .vol import session_move
 
 SPLIT = pd.Timestamp("2024-07-01")
@@ -142,8 +143,17 @@ def study(nf: pd.DataFrame, panel: pd.DataFrame, glob: pd.DataFrame, poi: pd.Dat
 
 
 def regime(vix_rank: float | None, ivrv: float | None, high_events: int) -> dict:
-    if (vix_rank is not None and vix_rank > 0.8) or (ivrv is not None and ivrv > 0.05) or high_events >= 2:
-        k, why = "stressed", "fear is high, or several big events fall today"
+    fired = []                                                  # which part of the rule made it stressed, so the label never reads as
+    if vix_rank is not None and vix_rank > 0.8:                 # "fear is high" on a day only the calendar is busy (4 Dec 2026)
+        fired.append(f"India VIX is high ({ordinal(vix_rank)} percentile of its year)")
+    if ivrv is not None and ivrv > 0.05:
+        fired.append(f"options price {ivrv * 100:.1f} vol points more than the last month moved")
+    if high_events >= 2:
+        fired.append(f"{high_events} high-importance events fall today")
+    if fired:
+        k, why = "stressed", "; ".join(fired)
+        if vix_rank is not None and vix_rank <= 0.8:
+            why += f"; fear itself is {'low' if vix_rank < 0.3 else 'in its usual range'} (India VIX at the {ordinal(vix_rank)} percentile)"
     elif vix_rank is not None and vix_rank < 0.3 and not high_events:
         k, why = "calm", "fear is low and no big event falls today"
     else:

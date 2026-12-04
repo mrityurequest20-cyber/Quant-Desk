@@ -39,6 +39,9 @@ def test_regime_labels():
     assert PM.regime(0.2, 0.0, 1)["kind"] == "normal" and PM.regime(0.5, 0.06, 0)["kind"] == "stressed"
     rule = PM.regime(0.5, 0.0, 0)["rule"]                         # the published rule says what the code does
     assert "80th" in rule and "5 vol points" in rule and "30th" in rule and "two or more" in rule
+    ev = PM.regime(0.63, 0.0, 2)                                  # a busy calendar, calm fear: the label says which (4 Dec 2026)
+    assert ev["kind"] == "stressed" and ev["why"] == "2 high-importance events fall today; fear itself is in its usual range (India VIX at the 63rd percentile)"
+    assert PM.regime(0.9, 0.0, 0)["why"] == "India VIX is high (90th percentile of its year)"
     assert PM.regime(0.81, 0, 0)["kind"] == "stressed" and PM.regime(0.29, 0, 0)["kind"] == "calm" and PM.regime(0.5, 0.051, 0)["kind"] == "stressed"
 
 
