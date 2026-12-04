@@ -77,6 +77,12 @@ const pub = await handleLive(new Request("https://x/live/alerts"), { ...env, LIV
 out.pub_nokey = pub.status;
 const pub2 = await handleLive(new Request("https://x/live/alerts", { headers: { authorization: "Bearer " + "r".repeat(30) } }), env);
 out.pub_key = pub2.status;
+// no phone topic (4 Dec 2026: the Worker had none, and every alert was silently skipped): alerts are still recorded for the app, only not pushed
+const pushedBefore = pushes.length;
+const logBefore = (await (await book.handle(new Request("https://live/alerts/state"), new URL("https://live/alerts/state"), NOW)).json()).log.length;
+out.notopic = await runAlerts({ scheduledTime: NOW + 6 * 86400000 }, { ...env, NTFY_TOPIC: "" }, {}, () => {});
+out.notopic_pushes = pushes.length - pushedBefore;
+out.notopic_logged = (await (await book.handle(new Request("https://live/alerts/state"), new URL("https://live/alerts/state"), NOW + 6 * 86400000)).json()).log.length - logBefore;
 process.stdout.write(JSON.stringify(out) + "\n");
 """
 
@@ -98,6 +104,8 @@ def test_alerts_are_pushed_once_a_day_in_market_hours_with_the_owners_rules(tmp_
     assert out["log_n"] == out["pushes1"]
     assert "big_move" not in json.dumps(out["third"]) or out["third"]["sent"] <= 1   # the next day: only the gamma flip again
     assert out["pub_nokey"] == 401 and out["pub_key"] == 200
+    assert out["notopic"]["ran"] is True and out["notopic"]["push"] is False and out["notopic"]["n"] >= 1      # evaluated, recorded for the app
+    assert out["notopic_pushes"] == 0 and out["notopic_logged"] >= 1                                         # never pushed without a topic
 
 
 def test_a_data_source_behind_or_a_site_not_rebuilt_alerts_once_in_the_evening():
