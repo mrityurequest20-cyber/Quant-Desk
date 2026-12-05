@@ -399,3 +399,60 @@ def consensus(folder: Path) -> tuple[pd.DataFrame, dict]:
     report = {"teachers": {n: {"labels": int(len(t)), **SM.agreement(t, opus)} for n, t in teachers.items()} if len(opus) else {},
               "weights": w}
     return vote(teachers, w), report
+
+
+# ---- the bake-off -------------------------------------------------------------------------------------------------
+# Each key's catalog changes (5 Dec 2026: NVIDIA had retired Llama-3.3-70B, DeepSeek-V3.1 and Qwen3-235B; Gemini 404'd on
+# 2.5-flash), so which model teaches is chosen by measurement: every candidate labels the same Opus audit stories and
+# is graded on them. The candidates are the strong chat models the 5 Dec probe listed.
+BAKEOFF = {
+    "nvidia": ["moonshotai/kimi-k3.1-pro", "nvidia/nemotron-3-ultra-550b-a55b", "z-ai/glm-5.3-flash", "stepfun-ai/step-5-preview",
+               "minimaxai/minimax-m3.1-flash", "mistralai/mistral-large-4-1t-a52b"],
+    "gemini": ["gemini-3.1-pro-preview", "gemini-pro-latest", "gemini-2.5-pro", "gemini-3.8-flash", "gemini-flash-latest"],
+    "groq": ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"],
+}
+BAKE_KEY = ["relevant", "event_type", "importance", "targets_f1"]
+
+
+def bake_score(a: dict) -> float | None:
+    """One number to rank teachers by: the mean agreement with Opus on the fields the student is graded on (channels
+    left out: the free teachers tag three times as many as Opus, which says more about the question than the model)."""
+    v = [a[k] for k in BAKE_KEY if isinstance(a.get(k), (int, float))]
+    return round(sum(v) / len(v), 4) if len(v) == len(BAKE_KEY) else None
+
+
+def bakeoff(stories: pd.DataFrame, opus: pd.DataFrame, folder: Path, cands: dict | None = None, n: int = 60,
+            budget_s: float = 900, say=print, label=None) -> dict:
+    """Every candidate model labels the same `n` Opus audit stories (no fallback to another model), each provider's
+    candidates one after another, the providers side by side; graded against Opus. Returns, per provider, each model's
+    agreement, seconds and score, and the best."""
+    import concurrent.futures as cf
+    label = label or label_with
+    cands = {p: m for p, m in (cands or BAKEOFF).items() if p in PROVIDERS and key(p)}
+    sample = stories[stories["id"].isin(set(opus.index))].sample(frac=1.0, random_state=5).head(n)
+
+    def one(p):
+        rows = []
+        for m in cands[p]:
+            d = Path(folder) / f"bake_{p}_{''.join(c if c.isalnum() else '_' for c in m)}"
+            d.mkdir(parents=True, exist_ok=True)
+            t0 = time.monotonic()
+            try:
+                label(p, m, sample, d, budget_s, say=say)
+            except Exception as e:                                 # noqa: BLE001 - one model failing never stops the others
+                say(f"  bake-off {p} {m}: failed {type(e).__name__}")
+            f = d / f"labels_{p}.jsonl"
+            lab = SM.teacher(f) if f.exists() else pd.DataFrame()
+            a = SM.agreement(lab, opus) if len(lab) else {"n": 0}
+            rows.append({"model": m, "labelled": int(a.get("n", 0)), "of": int(len(sample)), "seconds": round(time.monotonic() - t0),
+                         "score": bake_score(a) if a.get("n", 0) >= 0.8 * len(sample) else None,
+                         **{k: round(a[k], 3) for k in BAKE_KEY if isinstance(a.get(k), (int, float))}})
+            say(f"  bake-off {p}: {json.dumps(rows[-1])}")
+        ok = [r for r in rows if r["score"] is not None]
+        return p, {"models": rows, "best": max(ok, key=lambda r: r["score"])["model"] if ok else None}
+
+    out = {}
+    with cf.ThreadPoolExecutor(max_workers=max(1, len(cands))) as ex:
+        for p, res in ex.map(one, list(cands)):
+            out[p] = res
+    return {"n": int(len(sample)), "providers": out, "haiku_ref": None}

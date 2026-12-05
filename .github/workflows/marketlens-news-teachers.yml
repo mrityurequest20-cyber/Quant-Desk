@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "probe, label, grade or trial"
+        description: "probe, label, grade, trial or bakeoff"
         default: "probe"
       minutes:
         description: "label: minutes of labelling"
