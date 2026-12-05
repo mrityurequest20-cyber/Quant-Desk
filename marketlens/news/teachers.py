@@ -23,21 +23,23 @@ import pandas as pd
 from . import label as NL
 from . import student as SM
 
-# OpenAI-compatible chat endpoints; the model is the first of `models` the provider lists for this key (probe())
+# OpenAI-compatible chat endpoints; the model is the first of `models` the provider lists for this key (probe()).
+# Order from the bake-off of 5 Dec 2026 (the same 60 Opus-audited stories; key score, Haiku = 0.837): gemini-3.8-flash
+# 0.869, gemini-flash-latest 0.852, qwen3.8-27b on Groq 0.818, minimax-m3.1-flash 0.775, gpt-oss-120b 0.718;
+# nemotron-3-ultra labelled only half in the time (relevant 0.97, targets 0.95 on those); Kimi K3.1, GLM 5.3,
+# Step 5, Mistral Large 4 and the Gemini Pro models answered none. 60 stories: about +-6 points per field.
 PROVIDERS = {
     "groq": {"base": "https://api.groq.com/openai/v1", "env": "GROQ_KEY", "rpm": 25, "tpm": 7500,
-             "models": ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "meta-llama/llama-4-maverick-17b-128e-instruct", "qwen/qwen3-32b"]},
+             "models": ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "llama-3.3-70b-versatile"]},
     "nvidia": {"base": "https://integrate.api.nvidia.com/v1", "env": "NVIDIA_KEY", "rpm": 25, "timeout": 240,
-               "models": ["meta/llama-3.3-70b-instruct", "nvidia/llama-3.3-nemotron-super-49b-v1.5", "nvidia/llama-3.1-nemotron-70b-instruct",
-                          "deepseek-ai/deepseek-v3.1", "qwen/qwen3-235b-a22b"]},
+               "models": ["minimaxai/minimax-m3.1-flash", "meta/llama-3.3-70b-instruct", "nvidia/llama-3.3-nemotron-super-49b-v1.5"]},
     # the same free NVIDIA key, asked for its strongest open models (4 Dec 2026: Llama-70B graded 74% on event type
     # against Opus, no better than Haiku). Its own label file and its own grade, so the vote trusts it only as far as
     # it earns; the two share the key's rate limit (about 40 a minute), so each takes part of it.
     "nvidia_big": {"base": "https://integrate.api.nvidia.com/v1", "env": "NVIDIA_KEY", "rpm": 12, "timeout": 300,
-                   "models": ["deepseek-ai/deepseek-v3.1", "qwen/qwen3-235b-a22b", "deepseek-ai/deepseek-v3.1-terminus",
-                              "moonshotai/kimi-k2-instruct", "meta/llama-3.1-405b-instruct"]},
+                   "models": ["nvidia/nemotron-3-ultra-550b-a55b", "minimaxai/minimax-m3.1-flash"]},
     "gemini": {"base": "https://generativelanguage.googleapis.com/v1beta/openai", "env": "GEMINI_KEY", "rpm": 8, "timeout": 180,
-               "models": ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"]},
+               "models": ["gemini-3.8-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"]},
     "ollama": {"base": "https://ollama.com/v1", "env": "OLLAMA_KEY", "rpm": 20,
                "models": ["gpt-oss:120b", "gpt-oss:20b", "deepseek-v3.1:671b", "qwen3-coder:480b"]},
 }
@@ -65,7 +67,18 @@ def _post(session, url, k, body, timeout=90):
 
 
 SKIP = ("embed", "rerank", "guard", "reward", "vision", "-vl", "whisper", "tts", "audio", "image", "safety", "retriev", "parse",
-        "ocr", "clip", "coder", "code", "math", "kosmos", "deplot", "neva", "fuyu", "paligemma", "detector", "translate")
+        "ocr", "clip", "coder", "code", "math", "kosmos", "deplot", "neva", "fuyu", "paligemma", "detector", "translate",
+        "pii", "gliner", "orpheus", "speech", "asr", "parakeet", "canary", "riva", "content-safety", "nemoguard")
+MIN_B = 20                         # a fallback model that names its size must be at least this many billion parameters (5 Dec 2026:
+                                   # NVIDIA's fallback ran on a PII tagger and Gemma-4B after the preferred models were retired)
+
+
+def _small(m: str) -> bool:
+    """True for a model whose name gives a size under MIN_B billion parameters (gemma-3-4b-it, allam-2-7b); a name with no
+    size (minimax-m3.1-flash) or a mixture-of-experts total over it (mistral-large-4-1t-a52b) is not small."""
+    import re
+    sizes = [float(x) * (1000 if u.lower() == "t" else 1) for x, u in re.findall(r"(?<![a-z])(\d+(?:\.\d+)?)([bt])(?![a-z])", m.lower())]
+    return bool(sizes) and max(sizes) < MIN_B
 RANK = ("llama-3.3-70b", "llama-4", "nemotron-super", "nemotron-70b", "deepseek-v3", "deepseek-r1", "qwen3-235b", "qwen3", "gpt-oss-120b",
         "gpt-oss:120b", "mistral-large", "mixtral-8x22b", "gemma-3-27b", "llama-3.1-70b", "gpt-oss", "qwen2.5-72b", "gemini-2.5-flash",
         "gemini-2.0-flash", "gemini", "70b", "72b", "49b", "32b", "27b")
@@ -76,7 +89,7 @@ def candidates_from(listed: list[str], preferred: list[str]) -> list[str]:
     family and size (embedding, guard, vision and coding models are left out)."""
     ids = [m.removeprefix("models/") for m in listed]
     first = [m for m in preferred if m in ids]
-    chat = [m for m in ids if m not in first and not any(x in m.lower() for x in SKIP)]
+    chat = [m for m in ids if m not in first and not any(x in m.lower() for x in SKIP) and not _small(m)]
     def rank(m):
         ml = m.lower()
         return next((k for k, pat in enumerate(RANK) if pat in ml), len(RANK))
@@ -114,7 +127,8 @@ def probe(session=None, tries: int = 5) -> dict:
                 if t.ok:
                     out[p] = {"ok": True, "model": model, "status": t.status_code, "models_listed": len(have), "tried": tried,
                               "limits": usage_headers(getattr(t, "headers", None)),
-                              "alternates": [m for m in cands if m != model and all(x["model"] != m or x["status"] in (429, 503) for x in tried)][:4]}
+                              "alternates": [m for m in cands if m != model and all(x["model"] != m or x["status"] in (429, 503) for x in tried)][:4],
+                              "listed": sorted(have)}               # model names only: what the key offers, to pick from
                     break
             else:
                 out[p] = {"ok": False, "why": "no listed model answered" if cands else f"none offered ({len(have)} listed)",
@@ -387,3 +401,60 @@ def consensus(folder: Path) -> tuple[pd.DataFrame, dict]:
     report = {"teachers": {n: {"labels": int(len(t)), **SM.agreement(t, opus)} for n, t in teachers.items()} if len(opus) else {},
               "weights": w}
     return vote(teachers, w), report
+
+
+# ---- the bake-off -------------------------------------------------------------------------------------------------
+# Each key's catalog changes (5 Dec 2026: NVIDIA had retired Llama-3.3-70B, DeepSeek-V3.1 and Qwen3-235B; Gemini 404'd on
+# 2.5-flash), so which model teaches is chosen by measurement: every candidate labels the same Opus audit stories and
+# is graded on them. The candidates are the strong chat models the 5 Dec probe listed.
+BAKEOFF = {
+    "nvidia": ["moonshotai/kimi-k3.1-pro", "nvidia/nemotron-3-ultra-550b-a55b", "z-ai/glm-5.3-flash", "stepfun-ai/step-5-preview",
+               "minimaxai/minimax-m3.1-flash", "mistralai/mistral-large-4-1t-a52b"],
+    "gemini": ["gemini-3.1-pro-preview", "gemini-pro-latest", "gemini-2.5-pro", "gemini-3.8-flash", "gemini-flash-latest"],
+    "groq": ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"],
+}
+BAKE_KEY = ["relevant", "event_type", "importance", "targets_f1"]
+
+
+def bake_score(a: dict) -> float | None:
+    """One number to rank teachers by: the mean agreement with Opus on the fields the student is graded on (channels
+    left out: the free teachers tag three times as many as Opus, which says more about the question than the model)."""
+    v = [a[k] for k in BAKE_KEY if isinstance(a.get(k), (int, float))]
+    return round(sum(v) / len(v), 4) if len(v) == len(BAKE_KEY) else None
+
+
+def bakeoff(stories: pd.DataFrame, opus: pd.DataFrame, folder: Path, cands: dict | None = None, n: int = 60,
+            budget_s: float = 900, say=print, label=None) -> dict:
+    """Every candidate model labels the same `n` Opus audit stories (no fallback to another model), each provider's
+    candidates one after another, the providers side by side; graded against Opus. Returns, per provider, each model's
+    agreement, seconds and score, and the best."""
+    import concurrent.futures as cf
+    label = label or label_with
+    cands = {p: m for p, m in (cands or BAKEOFF).items() if p in PROVIDERS and key(p)}
+    sample = stories[stories["id"].isin(set(opus.index))].sample(frac=1.0, random_state=5).head(n)
+
+    def one(p):
+        rows = []
+        for m in cands[p]:
+            d = Path(folder) / f"bake_{p}_{''.join(c if c.isalnum() else '_' for c in m)}"
+            d.mkdir(parents=True, exist_ok=True)
+            t0 = time.monotonic()
+            try:
+                label(p, m, sample, d, budget_s, say=say)
+            except Exception as e:                                 # noqa: BLE001 - one model failing never stops the others
+                say(f"  bake-off {p} {m}: failed {type(e).__name__}")
+            f = d / f"labels_{p}.jsonl"
+            lab = SM.teacher(f) if f.exists() else pd.DataFrame()
+            a = SM.agreement(lab, opus) if len(lab) else {"n": 0}
+            rows.append({"model": m, "labelled": int(a.get("n", 0)), "of": int(len(sample)), "seconds": round(time.monotonic() - t0),
+                         "score": bake_score(a) if a.get("n", 0) >= 0.8 * len(sample) else None,
+                         **{k: round(a[k], 3) for k in BAKE_KEY if isinstance(a.get(k), (int, float))}})
+            say(f"  bake-off {p}: {json.dumps(rows[-1])}")
+        ok = [r for r in rows if r["score"] is not None]
+        return p, {"models": rows, "best": max(ok, key=lambda r: r["score"])["model"] if ok else None}
+
+    out = {}
+    with cf.ThreadPoolExecutor(max_workers=max(1, len(cands))) as ex:
+        for p, res in ex.map(one, list(cands)):
+            out[p] = res
+    return {"n": int(len(sample)), "providers": out, "haiku_ref": None}

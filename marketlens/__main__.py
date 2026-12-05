@@ -43,7 +43,7 @@ def main(argv=None) -> int:
     nt = sub.add_parser("news-teachers", help="news P4b: the free teachers (Groq, NVIDIA, Gemini, Ollama) label stories for the student")
     nt.add_argument("--corpus", type=Path, required=True)
     nt.add_argument("--out", type=Path, required=True)
-    nt.add_argument("--mode", choices=["probe", "label", "grade", "trial"], required=True)
+    nt.add_argument("--mode", choices=["probe", "label", "grade", "trial", "bakeoff"], required=True)
     nt.add_argument("--minutes", type=float, default=300, help="label: the time budget, shared by the teachers that answer")
     nt.add_argument("--release", default="", help="pull the corpus from / push the labels to these releases: corpus,labels")
     ns = sub.add_parser("news-student", help="news P4: the free local model that learns Claude's labels and labels new news")
@@ -201,6 +201,7 @@ def main(argv=None) -> int:
 def _news_teachers(a) -> int:
     """probe: which free keys answer, and with which model. label: each teacher that answers labels stories within the
     time budget (the Opus audit stories first), resumable. grade: every teacher against the Opus audit, and the vote."""
+    import pandas as pd
     from .news import corpus as NC, label as NL, student as SM, teachers as NT
     if a.mode == "probe":
         print(json.dumps(NT.probe(), indent=1))
@@ -220,6 +221,19 @@ def _news_teachers(a) -> int:
         print(json.dumps(rep, indent=1, default=str))
         if store:
             store.push(a.out, ["teachers_report.json"])
+        return 0
+    if a.mode == "bakeoff":                                           # which model each key should teach with, measured on the Opus stories
+        opus = SM.teacher(a.out / "labels_opus.jsonl")
+        haiku = SM.teacher(a.out / "labels_haiku.jsonl") if (a.out / "labels_haiku.jsonl").exists() else pd.DataFrame()
+        rep = NT.bakeoff(NL.select(NC.Corpus(a.corpus).read()), opus, a.out / "bakeoff")
+        if len(haiku):                                                # the bar: Haiku on the same stories
+            ids = [i for i in opus.index if i in set(haiku.index)]
+            ha = SM.agreement(haiku.loc[ids], opus)
+            rep["haiku_ref"] = {k: round(ha[k], 3) for k in NT.BAKE_KEY if k in ha} | {"score": NT.bake_score(ha)}
+        print(json.dumps(rep, indent=1))
+        (a.out / "teachers_bakeoff.json").write_text(json.dumps(rep, indent=1))
+        if store:
+            store.push(a.out, ["teachers_bakeoff.json"])
         return 0
     live = {p: v for p, v in NT.probe().items() if v.get("ok")}
     print("teachers answering:", {p: v["model"] for p, v in live.items()} or "none")

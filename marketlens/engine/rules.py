@@ -136,7 +136,12 @@ def fetch(dest: Path, days: list[dt.date], nse=None, strict: bool = False, say=p
                 report["errors"].append(f"{d} {kind}: {type(e).__name__}: {e}")
                 continue
             try:
-                parsed = parse(raw)
+                try:
+                    parsed = parse(raw)
+                except FormatError:
+                    raise
+                except Exception as e:              # any unreadable file (NSE served a maintenance page as the
+                    raise FormatError(f"{type(e).__name__}: {e}") from e  # CSV, 4 Dec 2026) is a format error, not a crash
             except FormatError as e:
                 report["errors"].append(f"{d} {kind}: {e}")
                 if strict:

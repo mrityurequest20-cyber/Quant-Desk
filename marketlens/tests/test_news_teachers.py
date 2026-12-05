@@ -214,3 +214,34 @@ def test_the_pace_follows_the_tokens_per_minute_cap_and_the_providers_retry_afte
     assert any(x >= 7 for x in sleeps)                            # the 429 waited at least as long as retry-after said
     assert T._retry_after({"x-ratelimit-reset-tokens": "2m52.8s"}) == 172.8 and T._retry_after({"retry-after": "5"}) == 5.0
     assert T._retry_after({"x-ratelimit-reset-tokens": "585ms"}) == 0.585 and T._retry_after({}) is None
+
+
+def test_bakeoff_ranks_on_opus_and_needs_coverage(tmp_path, monkeypatch):
+    import json as _json
+    import pandas as pd
+    from marketlens.news import teachers as T
+    monkeypatch.setenv("NVIDIA_KEY", "x")
+    ids = [f"s{i}" for i in range(20)]
+    stories = pd.DataFrame({"id": ids, "title": ["t"] * 20})
+    def lab(et):
+        return {"relevant": True, "market_report": False, "scheduled": False, "event_type": et, "surprise": "none", "novelty": "new",
+                "importance": "medium", "targets": [{"symbol": "TCS", "role": "primary", "view": "unclear"}], "channels": []}
+    opus = pd.DataFrame([{"id": i, **lab("results")} for i in ids]).set_index("id")
+
+    def fake(p, m, sample, d, budget, say=print):
+        k = {"good": len(sample), "bad": len(sample), "slow": 5}[m]                  # "slow" labels too few to be scored
+        et = "results" if m != "bad" else "other"
+        with open(d / f"labels_{p}.jsonl", "w") as f:
+            for i in list(sample["id"])[:k]:
+                f.write(_json.dumps({"id": i, **lab(et)}) + "\n")
+    rep = T.bakeoff(stories, opus, tmp_path, cands={"nvidia": ["bad", "good", "slow"]}, n=10, say=lambda *_: None, label=fake)
+    rows = {r["model"]: r for r in rep["providers"]["nvidia"]["models"]}
+    assert rep["providers"]["nvidia"]["best"] == "good" and rows["good"]["score"] > rows["bad"]["score"]
+    assert rows["slow"]["score"] is None and rows["slow"]["labelled"] == 5
+
+
+def test_fallback_skips_small_and_special_models():
+    from marketlens.news import teachers as T
+    got = T.candidates_from(["fastino/gliner2-pii", "google/gemma-3-4b-it", "allam-2-7b", "minimaxai/minimax-m3.1-flash",
+                             "mistralai/mistral-large-4-1t-a52b", "nvidia/nemotron-3.5-content-safety"], [])
+    assert got == ["mistralai/mistral-large-4-1t-a52b", "minimaxai/minimax-m3.1-flash"]

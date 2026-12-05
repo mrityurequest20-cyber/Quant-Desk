@@ -79,3 +79,24 @@ def test_fetch_skips_unpublished_days_and_merges(tmp_path):
     assert rep["ban_days"] == 1 and rep["mwpl_days"] == 1 and not rep["errors"]
     ban, mw = R.load(tmp_path)
     assert sorted(ban["symbol"]) == ["", "M&M", "RBLBANK", "SAIL"] and len(mw) == 2
+
+
+def test_fetch_survives_a_file_pandas_cannot_read(tmp_path):
+    """4 Dec 2026: NSE served an unreadable MWPL file (pandas ParserError) and the whole site build stopped. Now it is
+    an error in the report and the other days still load; strict (the probe) still raises."""
+    from quantdesk.data.nse import NotPublished
+    junk = b"Service Unavailable\n" * 8 + b"a,b\n"
+
+    class Fake:
+        def archive(self, path):
+            if "combineoi_27112026.zip" in path:
+                return junk, "https://x/archives/nsccl/mwpl/" + path
+            if "combineoi_26112026.zip" in path:
+                return MWPL_NEW, "https://x/archives/nsccl/mwpl/" + path
+            raise NotPublished(path)
+
+    days = [pd.Timestamp("2026-11-26").date(), pd.Timestamp("2026-11-27").date()]
+    rep = R.fetch(tmp_path, days, nse=Fake(), say=lambda *_: None)
+    assert rep["mwpl_days"] == 1 and len(rep["errors"]) == 1 and "ParserError" in rep["errors"][0]
+    with pytest.raises(R.FormatError):
+        R.fetch(tmp_path, days, nse=Fake(), strict=True, say=lambda *_: None)
