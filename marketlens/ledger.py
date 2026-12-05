@@ -5,7 +5,8 @@ Two rows a session go into a monthly JSONL (ledger_YYYY-MM.jsonl, kept as assets
               up day. Each pre-open run replaces the day's earlier one, so the last snapshot before the open is what stays.
   * "close" - the nightly build's closing readings for each index and stock (data/live_base.json): close, front IV, IV30,
               RV21, the one-session move the front IV prices, and the dealer-gamma reading.
-Everything comes from the public site, never from licensed broker data. Rows are never edited after the day: a re-run of the
+Everything comes from the public site, never from licensed broker data. Rows are never edited after the day (a day missing because the ledger did not exist yet may be filled once from
+ledger_backfill.jsonl, each such row marked `backfilled` with why): a re-run of the
 same (date, kind) overwrites it with the same inputs, and `score` only reads.
 """
 from __future__ import annotations
@@ -81,10 +82,19 @@ def write(path: Path, rows: list[dict]) -> None:
     Path(path).write_text("".join(json.dumps(r, separators=(",", ":"), sort_keys=True) + "\n" for r in rows))
 
 
-def record(folder: Path, row: dict) -> str:
-    """Merge a row into its month's file in `folder`; returns the file name."""
+BACKFILL = Path(__file__).with_name("ledger_backfill.jsonl")
+
+
+def record(folder: Path, row: dict, backfill: Path | None = None) -> str:
+    """Merge a row into its month's file in `folder`; returns the file name. Rows in `backfill` (reviewed in the repo, each
+    marked `backfilled` with why) fill only a (date, kind) the month does not hold yet: a written row is never replaced."""
     name = month_file(row["date"])
-    write(Path(folder) / name, merge(read(Path(folder) / name), row))
+    rows = merge(read(Path(folder) / name), row)
+    have = {(r.get("date"), r.get("kind")) for r in rows}
+    for b in read(backfill or BACKFILL):
+        if month_file(b["date"]) == name and (b["date"], b["kind"]) not in have and b.get("backfilled"):
+            rows = merge(rows, b)
+    write(Path(folder) / name, rows)
     return name
 
 

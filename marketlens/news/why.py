@@ -48,7 +48,9 @@ MOVE = re.compile(rf"\b(shares?|stock|scrip)\b.{{0,40}}\b({_MV}|breather|hits?)\
 NOISE = re.compile(r"buy,? sell or hold|stocks to (watch|buy)|top (gainers|losers)|\d+ (other )?(large|mid|small)[- ]?caps?|"
                    r"multibagger|over ?valued|under ?valued|earnings call transcript|\((kose|nyse|nasdaq|lse|tse|hkex):|import ban|"
                    r"\bgst\b|input tax credit|tax ?guru|consumer (commission|forum|court)|christmas|festive|"
-                   r"hotel|recipe|cricket|\bipl\b|bull call spread|bear put spread|strategy for", re.I)
+                   r"hotel|recipe|cricket|\bipl\b|bull call spread|bear put spread|strategy for|"
+                   r"(share|stock) price (today|live)|live (share|stock) price|on nse/bse|price chart|quote page", re.I)
+# quote pages ("BHEL Share Price Today - Bharat Heavy Electricals on NSE/BSE", 4 Dec 2026) say nothing about why it moved
 
 
 def _f(x, d=4):

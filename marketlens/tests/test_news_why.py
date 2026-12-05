@@ -63,6 +63,7 @@ def test_choose_names_window_noise_and_same_story():
 def test_score_prefers_the_move_described():
     assert WY.score("BSE shares rally as SEBI clears MSCI India derivatives", "BSE") > WY.score("BSE to hold investor meet", "BSE")
     assert WY.score("Buy, Sell Or Hold: Trent, M&M, Divi's Labs and DLF", "DIVISLAB") <= 0
+    assert WY.score("BHEL Share Price Today - Bharat Heavy Electricals on NSE/BSE", "BHEL") <= 0
 
 
 def test_window_from_previous_close():
