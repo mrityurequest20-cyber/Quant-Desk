@@ -1,6 +1,8 @@
 import json
 import math
 
+import pytest
+
 from marketlens import ledger as LG
 
 SNAP = {"asof": "2026-12-04 09:11 IST", "prev_close": 25648.5, "prev_date": "2026-12-03", "stale_close": False,
@@ -15,6 +17,12 @@ def base(date, close, ivf=0.15):
                       "vrp": [-0.04], "gamma": {"net_total": 2945.2, "flip": 26420.5, "margin": 0.58}},
             "SBIN": {"asof": date, "close": 950.0, "iv_front": [float("nan")], "gamma": {}},
             "BROKEN": {"asof": date}}
+
+
+@pytest.fixture(autouse=True)
+def _no_shipped_backfill(request, tmp_path, monkeypatch):
+    if request.node.name != "test_shipped_backfill_rows_are_marked":
+        monkeypatch.setattr(LG, "BACKFILL", tmp_path / "none.jsonl")
 
 
 def test_pre_row_keeps_the_call():
@@ -87,3 +95,22 @@ def test_run_pulls_then_pushes_the_month(tmp_path, monkeypatch):
     (site / "data" / "premarket.json").write_text(json.dumps(SNAP))
     LG.run(site, "pre")
     assert calls == [("init", "lens-ledger", LG.TITLE), ("pull", ["ledger_2026-12.jsonl"]), ("push", ["ledger_2026-12.jsonl"], 2)]
+
+
+def test_backfill_fills_only_missing_days(tmp_path):
+    bf = tmp_path / "bf.jsonl"
+    LG.write(bf, [{"date": "2026-12-03", "kind": "close", "syms": {"NIFTY": {"close": 1.0}}, "backfilled": {"why": "before the ledger"}},
+                  {"date": "2026-12-04", "kind": "close", "syms": {"NIFTY": {"close": 9.0}}, "backfilled": {"why": "x"}},
+                  {"date": "2026-11-28", "kind": "close", "syms": {}, "backfilled": {"why": "other month"}},
+                  {"date": "2026-12-02", "kind": "close", "syms": {}}])                     # not marked: ignored
+    out = tmp_path / "led"
+    out.mkdir()
+    name = LG.record(out, {"date": "2026-12-04", "kind": "close", "syms": {"NIFTY": {"close": 2.0}}}, backfill=bf)
+    rows = LG.read(out / name)
+    assert [(r["date"], r["kind"]) for r in rows] == [("2026-12-03", "close"), ("2026-12-04", "close")]
+    assert rows[1]["syms"]["NIFTY"]["close"] == 2.0 and "backfilled" in rows[0]         # the written row wins
+
+
+def test_shipped_backfill_rows_are_marked():
+    rows = LG.read(LG.BACKFILL)
+    assert rows and all(r.get("backfilled", {}).get("why") for r in rows)

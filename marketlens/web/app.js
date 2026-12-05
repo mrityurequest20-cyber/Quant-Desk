@@ -215,6 +215,7 @@ function setupShell(ov) {
 }
 function applyMode() {
   document.body.classList.toggle("mode-simple", S.mode === "simple");
+  if (window.Plain) { if (S.mode === "simple") Plain.watch(document.body); else Plain.unwatch(); }   // plain words in Simple mode (plainwords.js)
   $$("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.mode === S.mode));
 }
 
