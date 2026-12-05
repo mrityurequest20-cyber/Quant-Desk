@@ -23,21 +23,23 @@ import pandas as pd
 from . import label as NL
 from . import student as SM
 
-# OpenAI-compatible chat endpoints; the model is the first of `models` the provider lists for this key (probe())
+# OpenAI-compatible chat endpoints; the model is the first of `models` the provider lists for this key (probe()).
+# Order from the bake-off of 5 Dec 2026 (the same 60 Opus-audited stories; key score, Haiku = 0.837): gemini-3.8-flash
+# 0.869, gemini-flash-latest 0.852, qwen3.8-27b on Groq 0.818, minimax-m3.1-flash 0.775, gpt-oss-120b 0.718;
+# nemotron-3-ultra labelled only half in the time (relevant 0.97, targets 0.95 on those); Kimi K3.1, GLM 5.3,
+# Step 5, Mistral Large 4 and the Gemini Pro models answered none. 60 stories: about +-6 points per field.
 PROVIDERS = {
     "groq": {"base": "https://api.groq.com/openai/v1", "env": "GROQ_KEY", "rpm": 25, "tpm": 7500,
-             "models": ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "meta-llama/llama-4-maverick-17b-128e-instruct", "qwen/qwen3-32b"]},
+             "models": ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "llama-3.3-70b-versatile"]},
     "nvidia": {"base": "https://integrate.api.nvidia.com/v1", "env": "NVIDIA_KEY", "rpm": 25, "timeout": 240,
-               "models": ["meta/llama-3.3-70b-instruct", "nvidia/llama-3.3-nemotron-super-49b-v1.5", "nvidia/llama-3.1-nemotron-70b-instruct",
-                          "deepseek-ai/deepseek-v3.1", "qwen/qwen3-235b-a22b"]},
+               "models": ["minimaxai/minimax-m3.1-flash", "meta/llama-3.3-70b-instruct", "nvidia/llama-3.3-nemotron-super-49b-v1.5"]},
     # the same free NVIDIA key, asked for its strongest open models (4 Dec 2026: Llama-70B graded 74% on event type
     # against Opus, no better than Haiku). Its own label file and its own grade, so the vote trusts it only as far as
     # it earns; the two share the key's rate limit (about 40 a minute), so each takes part of it.
     "nvidia_big": {"base": "https://integrate.api.nvidia.com/v1", "env": "NVIDIA_KEY", "rpm": 12, "timeout": 300,
-                   "models": ["deepseek-ai/deepseek-v3.1", "qwen/qwen3-235b-a22b", "deepseek-ai/deepseek-v3.1-terminus",
-                              "moonshotai/kimi-k2-instruct", "meta/llama-3.1-405b-instruct"]},
+                   "models": ["nvidia/nemotron-3-ultra-550b-a55b", "minimaxai/minimax-m3.1-flash"]},
     "gemini": {"base": "https://generativelanguage.googleapis.com/v1beta/openai", "env": "GEMINI_KEY", "rpm": 8, "timeout": 180,
-               "models": ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"]},
+               "models": ["gemini-3.8-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"]},
     "ollama": {"base": "https://ollama.com/v1", "env": "OLLAMA_KEY", "rpm": 20,
                "models": ["gpt-oss:120b", "gpt-oss:20b", "deepseek-v3.1:671b", "qwen3-coder:480b"]},
 }
