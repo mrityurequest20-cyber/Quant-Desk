@@ -66,7 +66,7 @@ def spike_line(name, iv30, sp):
     if not sp or not sp.get("spiked") or iv30 is None:
         return ""
     gap = iv30 - sp["rv_ex"]
-    then = ("options are still cheap" if gap < -0.005 else "options are dear" if gap > 0.005 else "options are about fairly priced")
+    then = ("options still price less than it moved" if gap < -0.005 else "options price more than it moved" if gap > 0.005 else "options price about what it moved")
     return (f" But one day, {sp['date']} ({sp['move'] * 100:+.1f}%), makes up {pct(sp['share'], 0)} of that month's movement. "
             f"Without it {name} realised {pct(sp['rv_ex'])}, so against the other 20 days {then}. "
             f"A big day inflates this reading for a month after it; it is not a forecast that the moves continue.")
@@ -77,10 +77,10 @@ def vrp_card(name, iv30, rv21, spread_p, rich_share, since, spike=None):
         return None
     gap = iv30 - rv21
     if gap > 0.005:
-        s = (f"Options cost more than {name}'s recent actual movement justifies: they price {pct(iv30)} a year "
+        s = (f"Options price more movement than {name} has actually had: they price {pct(iv30)} a year "
              f"while it has been moving at {pct(rv21)}.")
     elif gap < -0.005:
-        s = (f"Options are cheap compared with how much {name} has actually been moving: they price {pct(iv30)} a year "
+        s = (f"Options price less movement than {name} has actually had: they price {pct(iv30)} a year "
              f"while the last month realised {pct(rv21)}.")
     else:
         s = f"Options are priced close to how much {name} has really been moving (about {pct(iv30)} a year)."

@@ -1241,9 +1241,9 @@ function symOverview(el, d, u, pos52) {
       ${card({ title: "The story today", body: `<ul class="story">${d.story.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` })}
     </div>
     <div class="grid g4" style="margin-top:16px">
-      ${kpi({ label: "Options price (IV 30d)", value: pct(m.iv30), p: m.iv_p1y, lo: "cheap", hi: "expensive", foot: `5-day change ${vp(m.iv30_chg5)} vol pts` })}
+      ${kpi({ label: "Options price (IV 30d)", value: pct(m.iv30), p: m.iv_p1y, lo: "low for it", hi: "high for it", foot: `5-day change ${vp(m.iv30_chg5)} vol pts` })}
       ${kpi({ label: "Actual movement (21d)", value: pct(m.rv21), p: m.rv_p, lo: "quiet", hi: "wild", foot: `≈ ${pct(m.rv21 / Math.sqrt(252), 2)} a day` })}
-      ${kpi({ label: "Premium (IV − RV)", value: vp(m.vrp), unit: "vol pts", p: m.vrp_p, lo: "options cheap", hi: "options rich",
+      ${kpi({ label: "Premium (IV − RV)", value: vp(m.vrp), unit: "vol pts", p: m.vrp_p, lo: "below actual movement", hi: "above actual movement",
         foot: m.spike && m.spike.spiked && fin(m.iv30) ? `<b>one day</b> (${esc(m.spike.date)}, ${(m.spike.move * 100).toFixed(1)}%) is ${pct(m.spike.share, 0)} of the month · without it ${vp(m.iv30 - m.spike.rv_ex)}` : "" })}
       ${fin(m.move) ? kpi({ label: "Priced move to expiry", value: "±" + pct(m.move, 1), unit: `${m.move_days}d`, foot: `buyer's breakeven ≈ ±${num(h.spot * m.move, h.spot > 1000 ? 0 : 1)} + spread${fin(m.beat) ? ` · beaten on ${pct(m.beat, 0)} of past days` : ` · inside ${pct(m.inside, 0)} historically`}` })
         : kpi({ label: "Priced move to expiry", value: "—", foot: `no clean reading today · inside ${pct(m.inside, 0)} historically` })}
@@ -1302,9 +1302,9 @@ function symVol(el, d, u) {
   chart("#ivrv", { tooltip: tip, xAxis: axisX(s.d, t), yAxis: axisY(t, fmtPct(0)), dataZoom: [{ type: "inside" }], series: ser });
   chart("#vrp", { tooltip: { ...tip, valueFormatter: (v) => vp(v) + " pts" }, xAxis: axisX(s.d, t), yAxis: axisY(t, (v) => (v * 100).toFixed(0)),
     series: [
-      line("Options rich", s.vrp.map((v) => fin(v) ? Math.max(v, 0) : null), t.dpos, { lineStyle: { width: 1, color: t.dpos }, areaStyle: { color: t.dpos, opacity: .25 },
+      line("Priced above actual", s.vrp.map((v) => fin(v) ? Math.max(v, 0) : null), t.dpos, { lineStyle: { width: 1, color: t.dpos }, areaStyle: { color: t.dpos, opacity: .25 },
         markLine: { silent: true, symbol: "none", data: [{ yAxis: 0 }], lineStyle: { color: t.text3, type: "dashed" }, label: { show: false } } }),
-      line("Options cheap", s.vrp.map((v) => fin(v) ? Math.min(v, 0) : null), t.dneg, { lineStyle: { width: 1, color: t.dneg }, areaStyle: { color: t.dneg, opacity: .25 } })] });
+      line("Priced below actual", s.vrp.map((v) => fin(v) ? Math.min(v, 0) : null), t.dneg, { lineStyle: { width: 1, color: t.dneg }, areaStyle: { color: t.dneg, opacity: .25 } })] });
   const tc = (k) => (d.term[k] || []).map((x) => ({ value: [x.days, x.iv], symbolSize: isMonth(x) ? 9 : 5, name: `${x.expiry} · ${seriesName(x)}` }));
   chart("#term", { tooltip: { trigger: "item", backgroundColor: t.surface, borderColor: t.line, textStyle: { color: t.text },
       formatter: (p) => `<b>${p.seriesName}</b><br>${p.data.name}<br>${p.data.value[0]} days · ATM IV ${pct(p.data.value[1], 1)}` },
@@ -1625,9 +1625,9 @@ function expiryCards(d, u) {
   const away = (v) => (fin(v) ? ` (${vp(v / x.spot - 1, 1)}%)` : "");
   const st = x.study;
   const tiles = `<div class="grid g4" style="margin-bottom:10px">
-    ${[["Expiry", `${x.expiry}`, `${x.days} day${x.days === 1 ? "" : "s"} to go`], ["Max pain", num(x.max_pain), `the least payout to option buyers${away(x.max_pain)}`],
+    ${[["Expiry", `${x.expiry}`, `${x.days} day${x.days === 1 ? "" : "s"} to go`], ["Max pain", num(x.max_pain), `the least payout to option buyers${away(x.max_pain)}`, "a-only"],
        ["Biggest call strike", num(x.call_wall), `within 10% of the price${away(x.call_wall)}`], ["Biggest put strike", num(x.put_wall), `within 10% of the price${away(x.put_wall)}`]]
-      .map(([l, v, f]) => `<section class="card kpi"><div class="lab"><span>${l}</span></div><div class="val num" style="font-size:20px">${v}</div><div class="foot">${f}</div></section>`).join("")}</div>`;
+      .map(([l, v, f, c = ""]) => `<section class="card kpi ${c}"><div class="lab"><span>${l}</span></div><div class="val num" style="font-size:20px">${v}</div><div class="foot">${f}</div></section>`).join("")}</div>`;
   let pin = "";
   if (st) {
     const verdict = st.p < 0.05 ? `more often than chance (p = ${st.p.toFixed(3)} for one instrument; with many instruments tested, treat a single p near 0.05 with care)`
@@ -1646,10 +1646,13 @@ function expiryCards(d, u) {
   const dec = x.decay && x.decay.date.length > 1 ? card({ level: "a", title: "How the straddle is decaying", hint: `${x.expiry} · at-the-money call + put`,
       simple: "The at-the-money straddle at each close against the path a steady market would give (shrinking with the square root of the time left). Above the line, options held their value: the market got more nervous or moved.",
       body: `<div class="chart" id="xdec"></div><div class="legend"><span style="--c:${theme().s1}">Straddle</span><span style="--c:${theme().s3}">√time path from the first reading</span></div>` }) : "";
-  const xs = fin(x.spot) && fin(x.max_pain)
-    ? `Today: ${x.days} day${x.days === 1 ? "" : "s"} to the ${x.expiry} expiry. The price (${num(x.spot)}) is ${pct(Math.abs(x.spot / x.max_pain - 1), 1)} ${x.spot >= x.max_pain ? "above" : "below"} max pain (${num(x.max_pain)})${wallLine(x)}.`
+  // Simple mode leaves max pain out: on every instrument's own expiries it has shown no pull on the price (the study card,
+  // NIFTY 43% of 307 expiries; 46% across all 27), so it stays an Analyst-mode reading (owner's review, 5 Dec 2026)
+  const xs = fin(x.spot) ? `Today: ${x.days} day${x.days === 1 ? "" : "s"} to the ${x.expiry} expiry; the price is ${num(x.spot)}${wallLine(x)}.` : "";
+  const xa = fin(x.spot) && fin(x.max_pain)
+    ? `The price is ${pct(Math.abs(x.spot / x.max_pain - 1), 1)} ${x.spot >= x.max_pain ? "above" : "below"} max pain (${num(x.max_pain)}). On this instrument's past expiries max pain has not pulled the price (the study below).`
     : "";
-  return `<div class="span2">${card({ title: "The expiry in front", hint: x.expiry, body: tiles, cls: "flat", simple: xs })}</div>${pay}${dec}${pin}`;
+  return `<div class="span2">${card({ title: "The expiry in front", hint: x.expiry, body: tiles, cls: "flat", simple: xs, analyst: xa })}</div>${pay}${dec}${pin}`;
 }
 function expiryCharts(d) {
   const x = d.expiry, t = theme();

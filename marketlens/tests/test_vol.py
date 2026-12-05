@@ -49,7 +49,8 @@ def test_vrp_card_warns_when_one_day_makes_the_month():
     from marketlens.engine import narrative as N
     sp = {"date": "2026-11-30", "move": 0.021, "share": 0.45, "rv_ex": 0.12, "spiked": True}
     c = N.vrp_card("NIFTY", 0.14, 0.18, 0.2, 0.8, "2019", sp)
-    assert "cheap" in c["simple"] and "2026-11-30 (+2.1%)" in c["simple"] and "45%" in c["simple"] and "options are dear" in c["simple"]
+    assert "price less movement" in c["simple"] and "2026-11-30 (+2.1%)" in c["simple"] and "45%" in c["simple"] and "options price more than it moved" in c["simple"]
+    assert "cheap" not in c["simple"] and "dear" not in c["simple"]
     assert "one day" not in N.vrp_card("NIFTY", 0.14, 0.18, 0.2, 0.8, "2019", dict(sp, spiked=False))["simple"]
 
 

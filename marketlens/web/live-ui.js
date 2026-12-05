@@ -392,7 +392,7 @@
     const ex = x.r.expiring || (x.front ? { expiry: x.front.expiry, strikes: x.front.strikes, by: x.front.by } : null);
     const mp = ex ? LiveCore.maxPain(ex.strikes, ex.by) : null, close = x.base.expiry_mp || {};
     const spot = x.r.spot;
-    const mpCard = mp !== null ? card({ title: ex.expiry === today() ? "Expiry today: max pain now" : "Max pain now", chip: badge(), hint: `${ex.expiry} · on the strikes the feed carries`,
+    const mpCard = mp !== null ? card({ level: "a", title: ex.expiry === today() ? "Expiry today: max pain now" : "Max pain now", chip: badge(), hint: `${ex.expiry} · on the strikes the feed carries`,
       simple: `On live open interest the least payout to option buyers is at ${f.num(mp)}${spot ? ` (${f.sgn(mp / spot - 1, 1)}% from the price)` : ""}${close.expiry === ex.expiry && Number.isFinite(close.max_pain) ? `; at the last close it was ${f.num(close.max_pain)}` : ""}. The close-of-day study on the Expected move tab shows whether expiries have actually settled near it.`,
       analyst: "Only the strikes the live feed carries (about ±10 for indices) are counted, so a far-away pile of open interest outside them can move the close-of-day figure." }) : "";
     return `<div style="margin-bottom:16px">${mpCard ? `<div style="margin-bottom:16px">${mpCard}</div>` : ""}${card({ title: "Every live expiry", chip: badge(), hint: "straddle at the parity strike, as at the close",
