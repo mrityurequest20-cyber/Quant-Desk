@@ -65,7 +65,18 @@ def _post(session, url, k, body, timeout=90):
 
 
 SKIP = ("embed", "rerank", "guard", "reward", "vision", "-vl", "whisper", "tts", "audio", "image", "safety", "retriev", "parse",
-        "ocr", "clip", "coder", "code", "math", "kosmos", "deplot", "neva", "fuyu", "paligemma", "detector", "translate")
+        "ocr", "clip", "coder", "code", "math", "kosmos", "deplot", "neva", "fuyu", "paligemma", "detector", "translate",
+        "pii", "gliner", "orpheus", "speech", "asr", "parakeet", "canary", "riva", "content-safety", "nemoguard")
+MIN_B = 20                         # a fallback model that names its size must be at least this many billion parameters (5 Dec 2026:
+                                   # NVIDIA's fallback ran on a PII tagger and Gemma-4B after the preferred models were retired)
+
+
+def _small(m: str) -> bool:
+    """True for a model whose name gives a size under MIN_B billion parameters (gemma-3-4b-it, allam-2-7b); a name with no
+    size (minimax-m3.1-flash) or a mixture-of-experts total over it (mistral-large-4-1t-a52b) is not small."""
+    import re
+    sizes = [float(x) * (1000 if u.lower() == "t" else 1) for x, u in re.findall(r"(?<![a-z])(\d+(?:\.\d+)?)([bt])(?![a-z])", m.lower())]
+    return bool(sizes) and max(sizes) < MIN_B
 RANK = ("llama-3.3-70b", "llama-4", "nemotron-super", "nemotron-70b", "deepseek-v3", "deepseek-r1", "qwen3-235b", "qwen3", "gpt-oss-120b",
         "gpt-oss:120b", "mistral-large", "mixtral-8x22b", "gemma-3-27b", "llama-3.1-70b", "gpt-oss", "qwen2.5-72b", "gemini-2.5-flash",
         "gemini-2.0-flash", "gemini", "70b", "72b", "49b", "32b", "27b")
@@ -76,7 +87,7 @@ def candidates_from(listed: list[str], preferred: list[str]) -> list[str]:
     family and size (embedding, guard, vision and coding models are left out)."""
     ids = [m.removeprefix("models/") for m in listed]
     first = [m for m in preferred if m in ids]
-    chat = [m for m in ids if m not in first and not any(x in m.lower() for x in SKIP)]
+    chat = [m for m in ids if m not in first and not any(x in m.lower() for x in SKIP) and not _small(m)]
     def rank(m):
         ml = m.lower()
         return next((k for k, pat in enumerate(RANK) if pat in ml), len(RANK))
@@ -114,7 +125,8 @@ def probe(session=None, tries: int = 5) -> dict:
                 if t.ok:
                     out[p] = {"ok": True, "model": model, "status": t.status_code, "models_listed": len(have), "tried": tried,
                               "limits": usage_headers(getattr(t, "headers", None)),
-                              "alternates": [m for m in cands if m != model and all(x["model"] != m or x["status"] in (429, 503) for x in tried)][:4]}
+                              "alternates": [m for m in cands if m != model and all(x["model"] != m or x["status"] in (429, 503) for x in tried)][:4],
+                              "listed": sorted(have)}               # model names only: what the key offers, to pick from
                     break
             else:
                 out[p] = {"ok": False, "why": "no listed model answered" if cands else f"none offered ({len(have)} listed)",
