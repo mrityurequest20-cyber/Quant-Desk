@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MarketLens</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='8' fill='%23338ced'/%3E%3Ccircle cx='14' cy='14' r='8.6' fill='none' stroke='white' stroke-opacity='.6' stroke-width='1.6'/%3E%3Cpath d='M8.4 10.6 Q14 19.9 19.6 10.6' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round'/%3E%3Ccircle cx='14' cy='15.25' r='1.8' fill='white'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#0e1116">
+<!-- installable as its own app (manifest + sw.js): its own window and icon, the last build readable offline -->
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MarketLens">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="description" content="Indian index and stock derivatives, read like an analyst: volatility, the priced move, positioning, flows and events, explained in plain words.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<!-- the chart library ships with the app (Apache ECharts 5.5.1, vendor/): no chart depends on reaching another site;
+     the public CDN copy is only a fallback if the bundled file did not load -->
+<script src="vendor/echarts.min.js"></script>
+<script>window.echarts || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.5.1/echarts.min.js"><\/script>');</script>
+</head>
+<body class="mode-simple">
+<div class="shell">
+  <aside class="side" id="side">
+    <a class="brand" href="#/"><svg class="brand-mark" viewBox="0 0 28 28" aria-hidden="true"><defs><linearGradient id="mlg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#338ced"/><stop offset="1" stop-color="#6a4ce2"/></linearGradient></defs><rect width="28" height="28" rx="8" fill="url(#mlg)"/><circle cx="14" cy="14" r="8.6" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="1.6"/><path d="M8.4 10.6 Q14 19.9 19.6 10.6" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/><circle cx="14" cy="15.25" r="1.6" fill="#fff"/></svg><span>Market<b>Lens</b></span></a>
+    <nav class="nav" id="nav"></nav>
+  </aside>
+  <div class="main">
+    <header class="top">
+      <button class="icon-btn menu-btn" id="menuBtn" aria-label="Menu"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      <div class="crumbs" id="crumbs">MarketLens</div>
+      <button class="live-pill install-btn" id="installBtn" hidden aria-label="Install MarketLens as an app">⤓ Install app</button>
+      <button class="live-pill" id="livePill" aria-label="Live status"><span class="dot"></span>Live…</button>
+      <span class="asof" id="asof"></span>
+      <div class="search"><input id="q" placeholder="Search NIFTY, RELIANCE…" autocomplete="off"><div class="res" id="qres"></div></div>
+      <div class="seg" id="modeSeg" title="How much detail to show">
+        <button data-mode="simple" class="on">Simple</button><button data-mode="analyst">Analyst</button>
+      </div>
+      <button class="icon-btn" id="themeBtn" aria-label="Toggle theme"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 3a7 7 0 0 1 0 14z" fill="currentColor"/></svg></button>
+    </header>
+    <main class="page" id="app"><div class="loading">Loading the market…</div></main>
+  </div>
+</div>
+<script src="livecore.js"></script>
+<script src="alertrules.js"></script>
+<script src="plainwords.js"></script>
+<script src="readguide.js"></script>
+<script src="explain.js"></script>
+<script src="newslive.js"></script>
+<script src="payoff.js"></script>
+<script src="app.js"></script>
+<script>
+// the installed app: register the service worker (sw.js: never stores the live relay or anything sent with the key),
+// and offer an Install button where the browser allows one; on an iPhone, say how (Share, then Add to Home Screen)
+(function () {
+  if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("sw.js").catch(function () {});
+  var btn = document.getElementById("installBtn"), ask = null;
+  var standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  if (!btn || standalone) return;
+  window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); ask = e; btn.hidden = false; });
+  window.addEventListener("appinstalled", function () { btn.hidden = true; ask = null; });
+  var ios = /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.MSStream;
+  if (ios) btn.hidden = false;
+  btn.addEventListener("click", function () {
+    if (ask) { ask.prompt(); ask.userChoice.then(function () { ask = null; btn.hidden = true; }); return; }
+    if (ios) alert("To install MarketLens: tap the Share button, then 'Add to Home Screen'.");
+  });
+})();
+</script>
+<script src="live-ui.js"></script>
+</body>
+</html>
