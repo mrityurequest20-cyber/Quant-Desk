@@ -116,7 +116,7 @@
   };
 
   E.vrp = (o) => {
-    const [a, b] = window_(o), r = series(o, "Options rich"), c = series(o, "Options cheap");
+    const [a, b] = window_(o), r = series(o, "Priced above actual"), c = series(o, "Priced below actual");
     if (!r || !c) return R();
     const v = r.map((x, i) => (fin(x) && x !== 0 ? x : fin(c[i]) && c[i] !== 0 ? c[i] : fin(x) ? x : c[i]));
     const s = stats(v, a, b);
