@@ -46,6 +46,21 @@ def test_odds_are_ten_dots_and_say_the_share_that_held():
     html = run("L.oddsHtml(L.build(d))", sym())
     assert html.count('<i class="on">') == 6 and html.count("<i ") == 10
     assert "Held 6 times in 10." in html and "60% of the time" in html and "about 4 times in 10" in html
+    assert "counting every horizon" in html          # no buckets: the all-horizon rate, said to be one
+
+
+def test_odds_use_the_bucket_for_the_next_expirys_days_to_go():
+    b = [{"bucket": "1-3 days", "n": 1021, "inside": 0.42}, {"bucket": "4-8 days", "n": 917, "inside": 0.81},
+         {"bucket": "9-20 days", "n": 40, "inside": 0.9}]
+    d = sym()
+    d["scorecard"]["buckets"] = b
+    m = run("L.build(d)", d)                          # next expiry is 4 days out
+    assert m["held"] == 0.81 and m["heldN"] == 917 and m["heldHorizon"] == "4–8 days"
+    html = run("L.oddsHtml(L.build(d))", d)
+    assert "Held 8 times in 10." in html and ", 4–8 days before expiry, 81% of the time" in html
+    d["term"]["now"] = d["term"]["now"][1:]           # next expiry 11 days out: its bucket has too few cases
+    m = run("L.build(d)", d)
+    assert m["held"] == 0.6002 and m["heldHorizon"] is None and m["heldN"] == 1961
 
 
 def test_no_odds_without_a_scorecard_and_no_lens_without_prices():

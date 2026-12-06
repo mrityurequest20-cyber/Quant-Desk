@@ -1,6 +1,7 @@
 /* MarketLens: the Lens. The price so far, then the range its options price to each of the next expiries:
    centred on the futures price for that expiry and as wide as its at-the-money straddle (term.now in data/sym/*.json).
-   Under it, the odds in dots: how often the price ended inside a range priced like this (scorecard.inside_all).
+   Under it, the odds in dots: how often the price ended inside a range priced like this (the scorecard bucket for the next expiry's days to go,
+   else scorecard.inside_all over every horizon, labelled so).
    Ruginski et al. (2016) found people read a shaded cone as "where it will go"; ten dots read as a frequency do
    better (Kay et al., CHI 2016), so the odds always sit right under the drawing. Pure functions, testable in node. */
 (function (root) {
@@ -29,9 +30,21 @@
     const ranges = exp.map((x) => ({ expiry: x.expiry, label: dShort(x.expiry), days: x.days, series: x.series || "",
       mid: x.F, lo: x.F - x.straddle, hi: x.F + x.straddle, move: x.straddle / x.F, straddle: x.straddle, iv: x.iv }));
     const sc = d.scorecard || {};
-    const held = fin(sc.inside_all) ? sc.inside_all : null;
+    // the odds for this horizon: the scorecard bucket (days to expiry) the next expiry falls in, if it has the cases;
+    // otherwise the rate over every horizon, and say so (the ratio of realised to priced moves differs by horizon)
+    const b = horizonBucket(sc.buckets, ranges[0].days);
+    const held = b ? b.inside : fin(sc.inside_all) ? sc.inside_all : null;
     return { symbol: (d.meta && d.meta.symbol) || "", name: (d.meta && d.meta.name) || "", asof, spot: hist[hist.length - 1].p,
-      hist, ranges, held, heldN: sc.n || null, since: (sc.since || "").slice(0, 4) };
+      hist, ranges, held, heldN: b ? b.n : sc.n || null, heldHorizon: b ? b.bucket.replace(/-/, "–") : null,
+      since: (sc.since || "").slice(0, 4) };
+  }
+  function horizonBucket(buckets, days, minN = 100) {
+    if (!Array.isArray(buckets) || !fin(days)) return null;
+    for (const b of buckets) {
+      const m = /^(\d+)\s*-\s*(\d+)/.exec((b && b.bucket) || "");
+      if (m && days >= +m[1] && days <= +m[2] && fin(b.inside) && (b.n || 0) >= minN) return b;
+    }
+    return null;
   }
 
   // round tick values for the price axis
@@ -94,7 +107,7 @@
     const k = Math.max(0, Math.min(10, Math.round(m.held * 10)));
     const dots = Array.from({ length: 10 }, (_, i) => `<i class="${i < k ? "on" : ""}"></i>`).join("");
     const who = m.name ? m.name.replace(/ (Ltd|Limited)\.?$/i, "") : m.symbol;
-    return `<div class="odds"><span class="odds-dots" aria-hidden="true">${dots}</span><span><b>Held ${k} times in 10.</b> Since ${esc(m.since || "2019")}, ${esc(who)} ended inside a range priced like this ${Math.round(m.held * 100)}% of the time. So expect it to break out about ${10 - k} times in 10.</span></div>`;
+    return `<div class="odds"><span class="odds-dots" aria-hidden="true">${dots}</span><span><b>Held ${k} times in 10.</b> Since ${esc(m.since || "2019")}, ${esc(who)} ended inside a range priced like this ${m.heldHorizon ? `, ${esc(m.heldHorizon)} before expiry,` : " (counting every horizon from 1 to 45 days)"} ${Math.round(m.held * 100)}% of the time. So expect it to break out about ${10 - k} times in 10.</span></div>`;
   }
 
   function caption(m) {
