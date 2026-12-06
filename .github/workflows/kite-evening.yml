@@ -20,8 +20,8 @@ on:
   workflow_dispatch:
     inputs:
       days:
-        description: "Days of 1-minute candles (Kite keeps about 60); 55 backfills"
-        default: "3"
+        description: "Days of 1-minute candles (Kite keeps about 60; 55 backfills). 14 by default: one call per contract covers the whole window, so a missed evening heals itself for two weeks"
+        default: "14"
       daily_days:
         description: "Also the continuous daily history this many days back (up to 1900); 0 = none"
         default: "0"
@@ -61,7 +61,7 @@ jobs:
       - run: pip install -r requirements.txt && pip install --no-deps -r requirements-kite.txt
       - name: Check the inputs (before the day's only evening login is spent)
         env:
-          DAYS: ${{ inputs.days || '3' }}
+          DAYS: ${{ inputs.days || '14' }}
           DAILY_DAYS: ${{ inputs.daily_days || '0' }}
         run: '[[ "$DAYS" =~ ^[0-9]{1,2}$ && "$DAILY_DAYS" =~ ^[0-9]{1,4}$ ]] || { echo "::error::days must be numbers"; exit 1; }'
       - name: May this run log in? (the credentials must be proven today, and this is the day's only evening login)
@@ -88,7 +88,7 @@ jobs:
       - name: Collect the evening candles (a Kite problem is a warning, never a red run)
         id: run
         env:
-          DAYS: ${{ inputs.days || '3' }}
+          DAYS: ${{ inputs.days || '14' }}
           DAILY_DAYS: ${{ inputs.daily_days || '0' }}
         run: python -m quantdesk data kite-evening --out runtime/kite_evening --days "$DAYS" --daily-days "$DAILY_DAYS"
       - name: Find the run folder (even if the collection stopped half way, what it wrote is still encrypted and kept)
