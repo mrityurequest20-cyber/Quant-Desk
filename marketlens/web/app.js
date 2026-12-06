@@ -1730,6 +1730,7 @@ function symEvents(el, d, u) {
         <td class="num">${fin(r.move_day1) ? `<span class="chg ${r.move_day1 >= 0 ? "pos" : "neg"}">${vp(r.move_day1, 1)}%</span>` : "—"}</td>
         <td class="num">${fin(r.iv_change) ? vp(r.iv_change) + " pts" : "—"}</td></tr>`).join("")}</tbody></table></div>` : `<div class="muted">No results dates in the calendar window.</div>`,
       analyst: "Priced event move: the extra variance in the expiry holding the results over the forward variance to the next expiry, as a one-day move, read at the last close before the results date. 'Not separable' means the curve showed no distinct event. The calendar does not say whether results came in market hours or after the close, so both the results-day and next-day moves are shown. Front IV change: close of the next day minus the last close before." }) : ""}
+    ${u.kind === "stock" && d.results_score ? resultsScoreCard(d, u) : ""}
     ${d.macro?.length ? card({ title: "How it moves on big macro days", hint: "each kind against a normal day, since " + d.meta.since,
       simple: macroLine(u.symbol, d.macro),
       body: `<div class="chart" id="macro"></div><div class="tbl-wrap a-only" style="margin-top:10px"><table class="tbl"><thead><tr><th>Event</th><th>Times</th><th>Median move</th><th>× normal</th><th>Beat the priced day</th><th>IV change</th><th>Up share</th><th>Biggest</th></tr></thead><tbody>
@@ -1751,6 +1752,46 @@ function symEvents(el, d, u) {
       series: [{ type: "bar", data: mm.map((x) => x.ratio), itemStyle: { color: t.s1, borderRadius: [0, 4, 4, 0] }, barWidth: "55%", label: { show: true, position: "right", color: t.text2, formatter: (p) => p.value.toFixed(1) + "×" },
         markLine: { silent: true, symbol: "none", data: [{ xAxis: 1 }], lineStyle: { color: t.text3, type: "dashed" }, label: { formatter: "normal day", color: t.text3 } } }] });
   }
+  if (u.kind === "stock" && d.results_score) resultsScoreChart(d, t);
+}
+
+// ---- results days since 2019: what options priced, what happened, and what the straddle seller made (engine/eventmoves.py)
+function resultsVerdict(s) {
+  if (!fin(s.seller_mean_lo)) return "";
+  if (s.seller_mean_lo > 0) return "so far sellers came out ahead even after the bad days (before trading costs)";
+  if (s.seller_mean_hi < 0) return "so far buyers came out ahead on average";
+  return "on average neither side has a reliable edge once the bad days are counted";
+}
+function resultsScoreCard(d, u) {
+  const s = d.results_score.summary, rows = d.results_score.rows || [], first = rows.length ? rows[0].after.slice(0, 4) : "";
+  const pool = window.MLState && window.MLState.overview && window.MLState.overview.results_score;
+  const simple = [
+    `On ${num(s.n_priced)} results days since ${first}, ${esc(u.symbol)} moved more than its options had priced ${pct(s.beat, 0)} of the time. If the options were fairly priced that would be about ${pct(s.beat_fair, 0)}. A typical results-day move was ${fin(s.ratio_median) ? s.ratio_median.toFixed(2) : "—"}× the priced move (fair: about ${s.ratio_fair.toFixed(2)}×).`,
+    fin(s.seller_win) ? `Selling the at-the-money options (call + put) at the close before the results and buying them back at the next close won ${pct(s.seller_win, 0)} of the time, usually keeping about ${pct(s.seller_median, 0)} of what was collected, but the worst time lost ${pct(-s.seller_worst, 0)} of it. Averaged over every result: ${vp(s.seller_mean, 1)}% of the premium, so ${resultsVerdict(s)}.` : "",
+    fin(s.iv_change_median) ? `Option prices usually fall after results: the median drop in implied volatility was ${(-s.iv_change_median * 100).toFixed(1)} points.` : "",
+    pool && fin(pool.beat) ? `Across all ${num(pool.n_priced)} results days of every covered stock: moves beat the price ${pct(pool.beat, 0)} of the time (fair ${pct(pool.beat_fair, 0)}); sellers' average ${vp(pool.seller_mean, 1)}% of premium (90% range ${vp(pool.seller_mean_lo, 1)}% to ${vp(pool.seller_mean_hi, 1)}%).` : "",
+  ].filter(Boolean).join(" ");
+  const recent = rows.slice(-12).reverse();
+  return card({ title: "Results days: priced vs what happened", hint: `${num(s.n_events)} results since ${first}, timed by the company's NSE filing`, cls: "span2", simple,
+    body: `<div class="chart" id="rscore"></div>
+      <div class="tbl-wrap a-only" style="margin-top:10px"><table class="tbl"><thead><tr><th>Filed (IST)</th><th>When</th><th>Priced move</th><th>Actual</th><th>× priced</th><th>Straddle sold → bought</th><th>Seller</th><th>IV change</th></tr></thead><tbody>
+      ${recent.map((r) => `<tr><td class="num">${esc(r.ts)}</td><td>${esc(r.timing)}${r.sure ? "" : " (?)"}</td><td class="num">${fin(r.priced) ? "±" + pct(r.priced, 1) + (r.separable ? "" : "*") : "—"}</td>
+        <td class="num"><span class="chg ${r.move >= 0 ? "pos" : "neg"}">${vp(Math.expm1(r.move), 1)}%</span></td><td class="num">${fin(r.ratio) ? r.ratio.toFixed(2) + "×" : "—"}</td>
+        <td class="num">${fin(r.straddle_sold) ? num(r.straddle_sold, 1) + " → " + num(r.straddle_bought, 1) : "—"}</td><td class="num">${fin(r.seller) ? `<span class="chg ${r.seller >= 0 ? "pos" : "neg"}">${vp(r.seller, 0)}%</span>` : "—"}</td>
+        <td class="num">${fin(r.iv_change) ? vp(r.iv_change) + " pts" : "—"}</td></tr>`).join("")}</tbody></table></div>`,
+    analyst: `Dates and times: the company's own results filing to NSE (news corpus, 2019 on). Filed in market hours: previous close to that day's close; after 15:30 or on a closed day: the last close before to the next session's close. Priced move: the front expiry's variance above the forward variance to the next expiry, as a one-day move, at the close before (* = the curve showed no separate results day, so a normal day's move stands in). Straddle: the front expiry's at-the-money call + put sold at that close and the same strike bought at the next, exchange closing prices, before brokerage, STT and spreads. Tests: beat share against 31.7% (a normal curve), exact binomial p = ${fin(s.beat_p) ? s.beat_p.toFixed(2) : "—"}${fin(s.clear_n) ? `; where the curve clearly priced the results (${s.clear_n} days) ${pct(s.clear_beat, 0)}, p = ${s.clear_beat_p.toFixed(2)}` : ""}${pool && fin(pool.clear_n) ? `; pooled over every covered stock: ${pct(pool.clear_beat, 0)} of ${pool.clear_n} clearly priced days, p = ${pool.clear_beat_p.toFixed(3)}` : ""}. Sellers' mean: 90% interval by bootstrap over events (${vp(s.seller_mean_lo, 1)}% to ${vp(s.seller_mean_hi, 1)}%).` });
+}
+function resultsScoreChart(d, t) {
+  const rows = (d.results_score.rows || []).filter((r) => fin(r.priced));
+  if (!rows.length || !document.getElementById("rscore")) return;
+  const mx = Math.max(...rows.map((r) => Math.max(r.priced, Math.abs(r.move)))) * 1.05;
+  chart("#rscore", { grid: { left: 52, right: 20, top: 16, bottom: 40 },
+    tooltip: { trigger: "item", backgroundColor: t.surface, borderColor: t.line, textStyle: { color: t.text },
+      formatter: (p) => { const r = rows[p.dataIndex]; return `<b>${r.ts}</b> (${r.timing})<br>priced ±${pct(r.priced, 1)} · moved ${vp(Math.expm1(r.move), 1)}%${fin(r.seller) ? `<br>straddle seller ${vp(r.seller, 0)}%` : ""}`; } },
+    xAxis: { type: "value", name: "priced move", nameLocation: "middle", nameGap: 26, max: mx, axisLabel: { color: t.text3, formatter: fmtPct(0) }, splitLine: { lineStyle: { color: t.line2 } }, nameTextStyle: { color: t.text3 } },
+    yAxis: axisY(t, fmtPct(0), { max: mx, name: "actual move", nameTextStyle: { color: t.text3 } }),
+    series: [{ type: "scatter", symbolSize: 9, data: rows.map((r) => ({ value: [r.priced, Math.abs(r.move)], itemStyle: { color: Math.abs(r.move) > r.priced ? t.s2 : t.s1, opacity: 0.85 } })),
+      markLine: { silent: true, symbol: "none", lineStyle: { color: t.text3, type: "dashed" }, label: { formatter: "moved as much as priced", color: t.text3 }, data: [[{ coord: [0, 0] }, { coord: [mx, mx] }]] } }] });
 }
 
 // ---- the track record's verdicts (pooled over every instrument): a reading with no edge is said as a description, never as news

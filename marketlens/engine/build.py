@@ -12,6 +12,7 @@ import pandas as pd
 
 from .. import universe as U
 from . import events as E
+from . import eventmoves as EM
 from . import expiry as X
 from . import baserates as BRT
 from . import macro as MX
@@ -173,7 +174,7 @@ def rules_block(opt: pd.DataFrame, asof, inst: U.Instrument, curve: list[dict], 
 
 # ---------------- one instrument ----------------
 
-def analyse(wh: Warehouse, inst: U.Instrument, vix: pd.Series, ev_cal: pd.DataFrame, limits=None) -> dict:
+def analyse(wh: Warehouse, inst: U.Instrument, vix: pd.Series, ev_cal: pd.DataFrame, limits=None, results_ev=None) -> dict:
     t0 = time.time()
     opt = wh.options(inst.symbol)
     if opt.empty:
@@ -460,6 +461,13 @@ def analyse(wh: Warehouse, inst: U.Instrument, vix: pd.Series, ev_cal: pd.DataFr
     if inst.kind == "stock" and not ev_cal.empty:
         e = ev_cal[ev_cal["symbol"] == inst.symbol]
         results = E.results_study(e, close, t, df["iv_front"], asof)
+    # every past results day since 2019, timed by the company's own filing: priced vs actual, and the straddle seller
+    results_score = None
+    if inst.kind == "stock" and results_ev is not None and len(results_ev):
+        rows = EM.study(results_ev[results_ev["symbol"] == inst.symbol], close, t, opt, asof,
+                        [x["date"] for x in splits] + [a["date"] for a in actions])
+        if rows:
+            results_score = {"summary": EM.summary(rows), "rows": rows}
     ret = rv["ret"]
     macro = MX.study(close, df["iv_front"] if "iv_front" in df else None, macro_events(wh), asof)
 
@@ -539,7 +547,7 @@ def analyse(wh: Warehouse, inst: U.Instrument, vix: pd.Series, ev_cal: pd.DataFr
         "story": story, "cards": cards, "series": series(df, cols),
         "term": term, "smiles": smiles, "cone": cone, "scorecard": score,
         "scorecard_series": series(sc_series.set_index("date"), ["implied_move", "realised"]) if sc_series is not None and len(sc_series) else None,
-        "oi_profile": prof, "gamma": gmap, "curve": months_curve, "expiry": xfront, "link": link, "movement": move_now, "lab": lab, "futures": fut_rows, "fut_months": fut_months, "rolls": rolls, "results": results, "macro": macro,
+        "oi_profile": prof, "gamma": gmap, "curve": months_curve, "expiry": xfront, "link": link, "movement": move_now, "lab": lab, "futures": fut_rows, "fut_months": fut_months, "rolls": rolls, "results": results, "results_score": results_score, "macro": macro,
         "big_days": E.big_days(ret), "changes": changes, "rules": rules,
     }
     out = clean(out)
@@ -842,6 +850,26 @@ def dispersion_block(wh: Warehouse, asof, iv_panel, say=print) -> dict:
     return out
 
 
+def results_events(news: Path | None, say=print) -> pd.DataFrame:
+    """Results announcements with their filing times: the committed list (marketlens/data/results_events.csv), plus
+    any newer ones found in the news corpus's NSE filings, so a new quarter's results join without a code change."""
+    ev = EM.load()
+    try:
+        files = sorted(Path(news).glob("news_nse_*.parquet")) if news else []
+        if files:
+            f = pd.concat([pd.read_parquet(p, columns=["ts", "symbol", "title", "summary"]) for p in files[-2:]])
+            new = EM.from_filings(f, [s.symbol for s in U.STOCKS])
+            last = pd.to_datetime(ev["ts_ist"]).groupby(ev["symbol"]).max() if len(ev) else pd.Series(dtype="datetime64[ns]")
+            cut = new["symbol"].map(last).fillna(pd.Timestamp("1900-01-01")) + pd.Timedelta(days=20)
+            new = new[pd.to_datetime(new["ts_ist"]) > cut]
+            if len(new):
+                ev = pd.concat([ev, new], ignore_index=True)
+                say(f"  results days: {len(new)} new from the NSE filings")
+    except Exception as e:                          # the committed list still serves
+        say(f"  results days: filings not read ({type(e).__name__}: {e})")
+    return ev
+
+
 def news_block(wh, news: Path | None, asof, out: Path, say=print) -> list[dict]:
     """The News page (news/cards.py): situation cards from the news corpus and the warehouse, rebuilt every day (no
     Claude here; the Opus briefs are read from the folder if they were written). Writes news.json; returns the overview's
@@ -1013,11 +1041,12 @@ def build(warehouse: Path, out: Path, symbols: list[str] | None = None, say=prin
     ev_cal = E.results_calendar(ev, [s.symbol for s in U.STOCKS], None)
     insts = [i for i in U.ALL if not symbols or i.symbol in symbols]
     limits = RL.load(warehouse)
+    results_ev = results_events(news, say)
     limits = limits if (len(limits[0]) or len(limits[1])) else None
     data = {}
     for inst in insts:
         try:
-            d = analyse(wh, inst, vix, ev_cal, limits)
+            d = analyse(wh, inst, vix, ev_cal, limits, results_ev)
         except Exception as e:                      # one bad instrument never stops the build
             say(f"  {inst.symbol}: FAILED {type(e).__name__}: {e}")
             continue
@@ -1034,6 +1063,7 @@ def build(warehouse: Path, out: Path, symbols: list[str] | None = None, say=prin
     asof = max(pd.Timestamp(d["meta"]["asof"]) for d in data.values())
     parts = participants_block(wh)
     flows = flows_block(wh)
+    rpool = [r for d in data.values() for r in ((d.get("results_score") or {}).get("rows") or [])]
     v = vix.dropna()
     overview = {
         "asof": str(asof.date()), "built": pd.Timestamp.now(tz="Asia/Kolkata").strftime("%Y-%m-%d %H:%M IST"),
@@ -1042,6 +1072,7 @@ def build(warehouse: Path, out: Path, symbols: list[str] | None = None, say=prin
         "vix": clean({"now": float(v.iat[-1]), "p1y": float((v.iloc[-253:-1] < v.iat[-1]).mean()),
                       "series": series(v.to_frame("vix")[v.index >= "2019-01-01"], ["vix"], 3)}),
         "participants": parts, "flows": flows,
+        "results_score": EM.summary(rpool) if rpool else None,
         "calendar": calendar_block(wh, asof, data, ev_cal),
         "event_risk": event_risk(wh, asof),
         "news_top": news_block(wh, news, asof, out, say),
