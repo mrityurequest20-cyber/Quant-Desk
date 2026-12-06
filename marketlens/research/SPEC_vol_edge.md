@@ -67,4 +67,10 @@ Direction. News (tested 4 Dec 2026: no skill). Instruments outside the universe.
 
 ## Changes after the spec
 
-(none yet)
+- 6 Dec 2026, after the first run: the A baseline in the first code shrank small (instrument, bucket) cells
+  towards the bucket's pooled train rate. Index fronts more than 8 days out are rare before 2024 (NIFTY: 14 and 9
+  cases), all inside, so the pooled rate for those buckets was 1.0 and the baseline said "certain". That is not what
+  the app shows: the Lens uses a bucket only with >= 100 cases and otherwise the instrument's all-horizon rate. The
+  baseline now does exactly that, as this spec says ("what the app shows now"). Model, features and pass bars are
+  unchanged. The first run's numbers (indices skill −0.0056, stocks −0.0014, both fail) are kept in the results
+  note.

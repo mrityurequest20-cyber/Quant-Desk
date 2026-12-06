@@ -52,3 +52,14 @@ def test_qlike_is_zero_for_a_perfect_forecast_and_penalises_under_forecasting_mo
 def test_buckets_match_the_scorecards():
     b = VE.bucket_of(pd.Series([1, 3, 4, 8, 9, 20, 21, 45, 46]))
     assert b.tolist()[:8] == ["1-3", "1-3", "4-8", "4-8", "9-20", "9-20", "21-45", "21-45"] and pd.isna(b.iat[8])
+
+
+def test_the_baseline_is_what_the_lens_shows():
+    tr = pd.DataFrame({"symbol": ["A"] * 150 + ["A"] * 10 + ["B"] * 120,
+                       "bucket": ["1-3"] * 150 + ["9-20"] * 10 + ["1-3"] * 120,
+                       "inside": [1.0] * 90 + [0.0] * 60 + [1.0] * 10 + [0.0] * 120})
+    x = pd.DataFrame({"symbol": ["A", "A", "C"], "bucket": ["1-3", "9-20", "1-3"]})
+    p = VE.baseline(tr, x)
+    assert p.iat[0] == 0.6                                     # the bucket, with 150 cases
+    assert abs(p.iat[1] - 100 / 160) < 1e-12                   # 10 cases: the instrument's all-horizon rate, never 1.0
+    assert abs(p.iat[2] - 100 / 280) < 1e-12                   # no history: the group's rate

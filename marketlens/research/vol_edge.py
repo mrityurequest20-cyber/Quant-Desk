@@ -249,6 +249,18 @@ def fit_logit(X, y, offset, iters=50, ridge=1e-6):
     return b
 
 
+def baseline(tr: pd.DataFrame, x: pd.DataFrame, min_n: int = 100) -> pd.Series:
+    """Exactly what the Lens shows (lens.js horizonBucket), fitted on train: the instrument's rate for the bucket when
+    the bucket has >= min_n cases, else the instrument's rate over all horizons; an instrument with no train history
+    (listed later) gets the group's train rate."""
+    cell = tr.groupby(["symbol", "bucket"])["inside"].agg(["mean", "count"])
+    cell = cell[cell["count"] >= min_n]["mean"]
+    key = pd.MultiIndex.from_arrays([x["symbol"], x["bucket"]])
+    p0 = pd.Series(cell.reindex(key).to_numpy(), index=x.index)
+    every = tr.groupby("symbol")["inside"].mean()
+    return p0.fillna(pd.Series(every.reindex(x["symbol"]).to_numpy(), index=x.index)).fillna(float(tr["inside"].mean()))
+
+
 FEATS = ["iv_rank", "event", "vix_rank", "lratio"]
 
 
@@ -259,15 +271,7 @@ def study_a(df: pd.DataFrame, seed: int = 7, draws: int = 2000) -> dict:
     d["inside"] = (d["realised"] <= d["implied_move"]).astype(float)
     d = d.dropna(subset=["bucket"] + FEATS)
     tr, te = d[d["date"] < SPLIT].copy(), d[d["date"] >= SPLIT].copy()
-    # baseline: the rate per instrument and bucket on train (the app's reading), shrunk to the bucket's pooled rate
-    pool = tr.groupby("bucket")["inside"].mean()
-    cell = tr.groupby(["symbol", "bucket"])["inside"].agg(["sum", "count"])
-    k = 50.0
-    rate = ((cell["sum"] + k * pool.reindex(cell.index.get_level_values(1)).to_numpy()) / (cell["count"] + k))
-    for x in (tr, te):
-        key = pd.MultiIndex.from_arrays([x["symbol"], x["bucket"]])
-        x["p0"] = rate.reindex(key).to_numpy()
-        x.loc[x["p0"].isna(), "p0"] = pool.reindex(x.loc[x["p0"].isna(), "bucket"]).to_numpy()
+    tr["p0"], te["p0"] = baseline(tr, tr), baseline(tr, te)
     te = te.dropna(subset=["p0"])
     mu = tr[FEATS].mean()
     sd = tr[FEATS].std().replace(0, 1)
