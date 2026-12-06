@@ -1,0 +1,25 @@
+{
+  "name": "MarketLens",
+  "short_name": "MarketLens",
+  "description": "Indian index and stock derivatives, read like an analyst: volatility, the priced move, positioning, flows, news and events, explained in plain words.",
+  "id": "./",
+  "start_url": "./#/picture",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e1116",
+  "theme_color": "#0e1116",
+  "categories": ["finance", "business"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "Market picture", "url": "./#/picture" },
+    { "name": "News", "url": "./#/news" },
+    { "name": "Pre-market", "url": "./#/premarket" },
+    { "name": "Alerts", "url": "./#/alerts" }
+  ]
+}
