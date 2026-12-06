@@ -42,3 +42,9 @@ def test_an_absent_optional_table_reads_as_empty_and_never_stops_the_build(tmp_p
     for f in (wh.participants, wh.participant_volume, wh.fii_dii, wh.holidays, wh.corp_events, wh.macro_events, wh.gift_nifty):
         assert len(f()) == 0
     assert "date" in wh.participants().columns and "date" in wh.holidays().columns
+
+
+def test_no_participant_file_gives_no_participant_page_not_a_failed_build(tmp_path):
+    from marketlens.engine import build as B
+    from marketlens.engine.data import Warehouse
+    assert B.participants_block(Warehouse(tmp_path)) == {}
