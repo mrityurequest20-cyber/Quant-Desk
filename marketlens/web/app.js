@@ -314,8 +314,20 @@ async function pagePicture(app, ov) {
       body: MLLens.dayBandsHtml(DAY_IDX.map((s) => by[s]).filter(Boolean).map((x) => ({ symbol: x.symbol, name: x.name, chg: liveChg(x.symbol, x.chg), iv: x.iv30 }))) })}
     ${card({ title: "The market now", cls: "span2", level: "a", body: `<ul class="story">${now.map((l) => `<li>${l}</li>`).join("")}</ul>${P && pmFresh(P) && (P.lines || []).length ? `<p class="small muted" style="margin-top:6px">Before the open: ${esc(P.lines[0])}</p>` : ""}` })}
     ${card({ title: "Reading the picture", cls: "span2", simple: "A few plain readings that join the market and the news. They say how big and how priced, never which way.", body: reads.length ? `<ul class="story">${reads.map((r) => `<li>${r}</li>`).join("")}</ul>` : `<p class="muted">Nothing stands out.</p>` })}
-    ${card({ title: "What moved, and the news on it", cls: "span2", hint: "the biggest moves on the day, each with the news on it: labelled stories first, then the night's own search for headlines naming it; when there is none, whether the market moved it",
-      body: `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Instrument</th><th>Move</th><th class="l">Futures</th><th class="l">What changed</th><th class="l">News on it</th></tr></thead><tbody>
+    ${card({ title: "What moved, and the news on it", cls: "span2", hint: "the day's biggest moves: how many priced days each was, how much was its own, and the top story",
+      body: `<div class="movers s-only">${movers.map((x) => {
+          // v4: the move, how many priced days it was, how much was its own (not the market's), and one headline
+          const n = newsOn(x.symbol), w = whyOf(x.symbol), k = MLLens.dayRead({ chg: x.chg, iv: x.iv30 });
+          const own = w && fin(w.own) ? w.own : null, mkt = w && fin(w.market) ? w.market : null;
+          const sc = 3.5, pos = (v) => 50 + Math.max(-sc, Math.min(sc, v * 100)) / sc * 50;
+          const [a0, a1] = own !== null ? [Math.min(pos(0), pos(own)), Math.max(pos(0), pos(own))] : [50, 50];
+          return `<div class="mover"><a class="mover-n" href="#/sym/${esc(x.slug || x.symbol)}"><b>${esc(x.symbol)}</b><span>${esc(x.buildup || "")}</span></a>
+            <span class="num mover-c" style="color:${x.chg >= 0 ? "var(--pos)" : "var(--neg)"}">${pc(x.chg)}</span>
+            <span class="num mover-k${k && k.ratio >= 2 ? " hot" : ""}">${k ? k.ratio.toFixed(1) + "×" : ""}<small>${k ? "priced days" : ""}</small></span>
+            <span class="mover-s">${own !== null ? `<span class="mover-bar" aria-hidden="true"><i class="m"></i><i class="o" style="left:${a0.toFixed(1)}%;width:${(a1 - a0).toFixed(1)}%;background:${own >= 0 ? "var(--pos)" : "var(--neg)"}"></i></span>
+              <small class="num">${pc(own, 1)} its own · ${pc(mkt, 1)} the market</small>` : ""}</span>
+            <span class="mover-h">${n.length ? n[0] : `<span class="muted">${esc((w || {}).line || "No story in the feed for this move.")}</span>`}</span></div>`; }).join("")}</div>
+        <div class="tbl-wrap a-only"><table class="tbl"><thead><tr><th>Instrument</th><th>Move</th><th class="l">Futures</th><th class="l">What changed</th><th class="l">News on it</th></tr></thead><tbody>
         ${movers.map((x) => { const n = newsOn(x.symbol); return `<tr><td><a href="#/sym/${esc(x.slug || x.symbol)}">${esc(x.symbol)}</a></td><td class="num" style="color:${x.chg >= 0 ? "var(--pos)" : "var(--neg)"}">${pc(x.chg)}</td><td class="l">${esc(x.buildup || "—")}</td>
           <td class="small l" style="white-space:normal;min-width:180px">${esc(changeOf(x.symbol) || "")}</td><td class="small l" style="white-space:normal;min-width:260px">${n.length ? n.join("<br>") : `<span class="muted">${esc((whyOf(x.symbol) || {}).line || "no labelled news on it: a move without a story in the feed")}</span>`}</td></tr>`; }).join("")}</tbody></table></div>` })}
     ${card({ title: "News in play", cls: "span2", hint: "the live labelled headlines, with what that kind of news has done",
