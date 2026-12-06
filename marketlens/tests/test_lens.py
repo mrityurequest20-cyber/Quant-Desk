@@ -72,3 +72,13 @@ def test_the_drawing_has_no_broken_numbers_at_desktop_or_phone_width():
 
 def test_axis_ticks_are_round_numbers():
     assert run("L.ticks(22000, 26500)", {}) == [22000, 23000, 24000, 25000, 26000]
+
+
+def test_day_bands_measure_the_move_in_priced_days_and_flag_twice():
+    k = run("L.dayRead({ chg: 0.01332, iv: 0.16305 })", {})
+    assert abs(k["day"] - 0.16305 / 252 ** 0.5) < 1e-12 and abs(k["ratio"] - 1.297) < 0.01
+    html = run("L.dayBandsHtml([{ symbol: 'BANKNIFTY', chg: 0.01332, iv: 0.16305 }, { symbol: 'DIXON', chg: -0.0314, iv: 0.21 },"
+               " { symbol: 'NOIV', chg: 0.01, iv: null }])", {})
+    assert "BANKNIFTY" in html and "1.3×" in html and "NOIV" not in html
+    assert html.count('dband-r hot') == 1 and "−3.14%" in html     # 3.14% against a 1.32% priced day: past the alert line
+    assert run("L.dayBandsHtml([])", {}) == ""

@@ -114,7 +114,29 @@
     return `<div class="lens-exp">${m.ranges.map((r) => `<div class="row"><span><b>${esc(r.label)}</b> <span class="muted">${esc(r.series)}</span></span><span class="num acc">±${(r.move * 100).toFixed(1)}%</span><span class="num">${inr(r.lo, dp)} – ${inr(r.hi, dp)}</span><span class="num a-only muted">straddle ${inr(r.straddle, 2)}</span></div>`).join("")}</div>`;
   }
 
-  const API = { build, svg, oddsHtml, headline, tableHtml, caption, ticks, dShort };
+
+  // the day so far against a normal day: today's move divided by the move options price for one day (IV / sqrt 252).
+  // The blue band is one priced day either side; the dashed amber lines are twice that, where the "moving more than
+  // priced" alert fires. rows: [{ symbol, name, chg, iv }], chg and iv as fractions.
+  function dayRead(r) {
+    if (!fin(r.chg) || !fin(r.iv) || r.iv <= 0) return null;
+    const day = r.iv / Math.sqrt(252);
+    return { day, ratio: Math.abs(r.chg) / day };
+  }
+  function dayBandsHtml(rows) {
+    const ok = rows.map((r) => ({ r, k: dayRead(r) })).filter((x) => x.k);
+    if (!ok.length) return "";
+    const x = (v, d) => 50 + Math.max(-2.5, Math.min(2.5, v / d)) / 2.5 * 50;
+    return `<div class="daybands">${ok.map(({ r, k }) => {
+      const hot = k.ratio >= 2, sg = r.chg >= 0 ? "+" : "−";
+      return `<div class="dband"><span class="dband-n"><b>${esc(r.symbol)}</b>${r.name ? `<span>${esc(r.name)}</span>` : ""}</span>
+        <span class="num dband-c" style="color:${r.chg >= 0 ? "var(--pos)" : "var(--neg)"}">${sg}${Math.abs(r.chg * 100).toFixed(2)}%</span>
+        <span class="dband-t" aria-hidden="true"><i class="z" style="left:${x(-k.day, k.day)}%;width:${x(k.day, k.day) - x(-k.day, k.day)}%"></i><i class="m"></i><i class="a" style="left:${x(-2 * k.day, k.day)}%"></i><i class="a" style="left:${x(2 * k.day, k.day)}%"></i><i class="p${hot ? " hot" : ""}" style="left:${x(r.chg, k.day).toFixed(1)}%"></i></span>
+        <span class="num dband-r${hot ? " hot" : ""}">${k.ratio.toFixed(1)}×</span></div>`;
+    }).join("")}</div>`;
+  }
+
+  const API = { build, svg, oddsHtml, headline, tableHtml, caption, ticks, dShort, dayRead, dayBandsHtml };
   if (typeof module === "object" && module.exports) module.exports = API;
   else root.MLLens = API;
 })(typeof window !== "undefined" ? window : this);

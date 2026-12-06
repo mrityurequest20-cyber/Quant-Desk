@@ -8,6 +8,9 @@
     [/^Not built yet/, "The News page before its history exists: the collection of NSE filings and headlines since 2019 is still running.",
       "Nothing to do: the page fills on the next site build after the collection is saved.", ""],
     // ---------------- market picture ----------------
+    [/^The day against a normal day/, "Each index's move on the day against the move its options price for one normal day (30-day implied vol divided by the square root of 252).",
+      "The blue band is one priced day either way; the dot is where the day stands; the dashed amber lines are twice a priced day, where the alert for moving more than priced fires. 1.0× means a normal day's move; most days sit inside the band.",
+      "Says how big the day is against what was priced, not which way it goes next. In the session it uses the live change; after the close, the closing one."],
     [/^The market now/, "Where the market stands: the two big indices with the move their options price, fear (India VIX) against its year, the regime, and the big money's flows.",
       "Options price the move over the stated days: the at-the-money straddle, the average move they price (about 0.8 of one standard deviation, so the price ends inside it a little over half the time, not two thirds; the card shows how often it has). IV against the past year says whether options are dear or cheap. Futures build-up: rising price with rising open interest is long build-up, and so on.",
       "Close data unless the market is open and live mode is on."],
