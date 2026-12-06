@@ -40,6 +40,13 @@ TABLES = ("fo_bhav", "fo_stock_opts", "fo_stock_far", "cm_bhav", "global_daily",
           "fii_dii", "corp_events", "nse_holidays", "gift_nifty")
 
 
+# the columns an absent table still has, so a sort or a date filter on it reads as "nothing" instead of failing
+# (stress test, 6 Dec 2026: a warehouse without participant_oi stopped every instrument)
+EMPTY_COLS = {"participant_oi": ["date", "participant"], "participant_vol": ["date", "participant"], "fii_dii": ["date", "category"],
+              "nse_holidays": ["date"], "corp_events": ["symbol", "date"], "macro_events": ["date"], "gift_nifty": ["date"],
+              "global_daily": ["date", "ticker"], "nse_index_close": ["date"]}
+
+
 def _release(tries: int = 4, sleep=None) -> dict:
     """The warehouse release's listing. With a token in the environment (GH_TOKEN / GITHUB_TOKEN, as in the workflows) the call is
     authenticated: anonymous calls share a 60-an-hour limit per address, which hosted runners exhaust (1 Dec 2026: "HTTP 403: rate
@@ -94,8 +101,8 @@ class Warehouse:
 
     def _read(self, table: str, columns=None, symbols=None) -> pd.DataFrame:
         files = self.files(table)
-        if not files:
-            return pd.DataFrame(columns=columns or [])
+        if not files:                               # a table the warehouse lacks reads as empty, with its key columns
+            return pd.DataFrame(columns=columns or EMPTY_COLS.get(table, []))
         d = ds.dataset([str(f) for f in files], format="parquet")
         flt = ds.field("symbol").isin(list(symbols)) if symbols else None
         cols = [c for c in (columns or d.schema.names) if c in d.schema.names]

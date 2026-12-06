@@ -128,10 +128,14 @@ def market(root: Path, asof) -> dict:
     iv = pd.concat(ivs, ignore_index=True)
     iv = iv[iv["date"] <= pd.Timestamp(asof)].sort_values(["symbol", "date"])
     iv["rank"] = iv.groupby("symbol", group_keys=False)["iv"].apply(rank_1y)
-    g = iv.dropna(subset=["rank"]).groupby("date")
+    ranked = iv.dropna(subset=["rank"])
+    g = ranked.groupby("date")
+    # under about six months of history no stock has a rank yet; pandas cannot build the frame from empty groups
+    # (stress test, 6 Dec 2026), so the vol history is simply empty until it can be read
     vb = pd.DataFrame({"n": g.size(), "dear": g["rank"].apply(lambda r: (r >= 0.8).mean()),
                        "cheap": g["rank"].apply(lambda r: (r <= 0.2).mean()), "median_rank": g["rank"].median(),
-                       "median_iv": g.apply(lambda x: x["iv"].median(), include_groups=False)})
+                       "median_iv": g["iv"].median()}) if len(ranked) else \
+        pd.DataFrame(columns=["n", "dear", "cheap", "median_rank", "median_iv"])
     vb = vb[vb["n"] >= 50]                                   # a day with too few readable stocks is not the market's
 
     f = pd.concat(futs, ignore_index=True)

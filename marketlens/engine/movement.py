@@ -30,6 +30,8 @@ def prepare(ohlc: pd.DataFrame, splits=(), drop_days=()) -> pd.DataFrame:
     as vol.adjust_splits reports them (ratio = shares after / before); `drop_days`: dates whose move is not the
     market's (a demerger)."""
     d = ohlc.sort_index().copy()
+    if "volume" in d:                               # an all-integer volume column cannot take a split's fractional ratio
+        d["volume"] = d["volume"].astype(float)
     for sp in splits:
         before = d.index < pd.Timestamp(sp["date"])
         for c in ("open", "high", "low", "close", "prev_close"):

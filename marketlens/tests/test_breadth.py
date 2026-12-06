@@ -75,3 +75,22 @@ def test_own_share_is_one_minus_the_r_squared():
     r2 = 1 - (res ** 2).sum() / ((r["s"] - r["s"].mean()) ** 2).sum()
     assert out["r2"] == pytest.approx(r2, rel=1e-9) and out["own"] == pytest.approx(1 - r2, rel=1e-9)
     assert out["beta_n"] == pytest.approx(np.polyfit(r["n"], r["s"], 1)[0], rel=1e-9)
+
+
+def test_a_warehouse_with_a_month_of_history_gives_an_empty_vol_history_not_a_failure(tmp_path):
+    """Under about six months no stock has a rank yet; the breadth page then has no vol history (stress test, 6 Dec
+    2026: pandas could not build the frame from empty groups and the whole breadth file was lost)."""
+    rows = []
+    for d in pd.bdate_range("2026-11-02", periods=15):
+        for sym, px in (("AAA", 100.0), ("BBB", 250.0)):
+            exp = pd.Timestamp("2026-12-29")
+            rows.append({"date": d, "symbol": sym, "kind": "FUT", "expiry": exp, "strike": 0.0, "close": px, "settle": px,
+                         "contracts": 500, "oi": 1e6, "lot": 100})
+            for k in (px * 0.95, px, px * 1.05):
+                for kind in ("CE", "PE"):
+                    rows.append({"date": d, "symbol": sym, "kind": kind, "expiry": exp, "strike": round(k, 1),
+                                 "close": max(0.5, (px - k if kind == "CE" else k - px)) + px * 0.03, "settle": 0.0,
+                                 "contracts": 50, "oi": 1e4, "lot": 100})
+    pd.DataFrame(rows).to_parquet(tmp_path / "fo_stock_opts_2026-11.parquet")
+    out = B.market(tmp_path, pd.Timestamp("2026-11-20"))
+    assert out["vol"]["date"] == [] and out["today"]["dearest"] == []

@@ -12,6 +12,7 @@
   "use strict";
   const POLL_MS = 5000;             // the owner's cadence: every live number within 5 seconds, the relay's own update rate
                                     // (Kite pushes every 5 s, Kotak is polled every ~5 s): faster would show nothing new
+  const FETCH_MS = 8000;             // a snapshot that takes longer than this is abandoned; the next poll tries again
   const MAX_AGE = 120;              // a quote older than this (seconds, by the relay's own clock) is not live
   const OPT_MAX_AGE = 480;          // an option chain may be this old: on Kotak alone each stock chain comes round about every 6 minutes;
                                     // an older one than MAX_AGE is shown with its age, never as if it were this second's
@@ -29,11 +30,17 @@
     if (!k) { L.mode = "nokey"; paint(); return; }
     L.busy = true;
     try {
-      const r = await fetch("/live/snapshot", { headers: { Authorization: "Bearer " + k }, cache: "no-store" });
+      // a relay that hangs must not stop the polling for good (L.busy would never clear): give up after FETCH_MS
+      const ac = typeof AbortController === "function" ? new AbortController() : null, tm = ac ? setTimeout(() => ac.abort(), FETCH_MS) : null;
+      let r;
+      try { r = await fetch("/live/snapshot", { headers: { Authorization: "Bearer " + k }, cache: "no-store", signal: ac ? ac.signal : undefined }); }
+      finally { if (tm) clearTimeout(tm); }
       if (r.status === 401) { try { localStorage.removeItem(KEY); } catch (e) {} L.mode = "nokey"; L.note = "That key was not accepted."; return paint(); }
       if (r.status === 503) { L.mode = "error"; L.note = "The live relay is switched off on the Worker."; return paint(); }
       if (!r.ok) { L.mode = "error"; L.note = "The live relay answered " + r.status + "."; return paint(); }
-      const snap = await r.json();
+      let snap;
+      try { snap = await r.json(); } catch (e) { L.mode = "error"; L.note = "The live relay sent an unreadable answer."; return paint(); }
+      if (!snap || typeof snap !== "object") { L.mode = "error"; L.note = "The live relay sent an empty answer."; return paint(); }
       const ov0 = window.MLState && window.MLState.overview;
       if (ov0 && !L.liveBase) {                         // the close-of-day baseline: its own file, loaded once live mode is on
         try { const b = await fetch("data/live_base.json", { cache: "no-cache" }); L.liveBase = b.ok ? await b.json() : {}; } catch (e) { L.liveBase = {}; }
@@ -48,16 +55,18 @@
       L.mode = "live";
       const reads = {};
       for (const u of (ov ? ov.universe : [])) {
-        const r = LiveCore.readUnderlying(snap.quotes, u.symbol, { nowMs: Date.now(), maxAge: MAX_AGE, optMaxAge: OPT_MAX_AGE }), base = ov.live_base[u.symbol];
-        r.months = LiveCore.futuresMonths(snap.quotes, u.symbol, { nowMs: Date.now(), maxAge: MAX_AGE }, base ? base.fut_months : [], r.spot);
-        reads[u.symbol] = r;
+        try {                                           // one instrument that cannot be read leaves the others live
+          const r = LiveCore.readUnderlying(snap.quotes, u.symbol, { nowMs: Date.now(), maxAge: MAX_AGE, optMaxAge: OPT_MAX_AGE }), base = ov.live_base[u.symbol];
+          r.months = LiveCore.futuresMonths(snap.quotes, u.symbol, { nowMs: Date.now(), maxAge: MAX_AGE }, base ? base.fut_months : [], r.spot);
+          reads[u.symbol] = r;
+        } catch (e) { console.warn("live read failed for " + u.symbol, e); }
       }
       const vix = snap.quotes.INDIAVIX;
-      L.vix = vix && vix.age_s <= MAX_AGE ? { ltp: vix.ltp, chg: Number.isFinite(vix.chg) ? vix.chg / 100 : null } : null;
+      L.vix = vix && vix.age_s <= MAX_AGE && Number.isFinite(vix.ltp) ? { ltp: vix.ltp, chg: Number.isFinite(vix.chg) ? vix.chg / 100 : null } : null;
       L.reads = reads;
       paint(true);
     } catch (e) {
-      L.mode = "error"; L.note = "Could not reach the live relay."; paint();
+      L.mode = "error"; L.note = e && e.name === "AbortError" ? "The live relay did not answer within " + FETCH_MS / 1000 + " seconds." : "Could not reach the live relay."; paint();
     } finally { L.busy = false; }
   }
   function start() {

@@ -89,3 +89,13 @@ def test_nse_previous_close_bridges_a_session_the_series_lacks():
     d2.loc[sd, "prev_close"] = d2["close"].iat[29]                         # NSE's: the pre-split close, unadjusted
     m2 = MV.measures(MV.prepare(d2, [{"date": str(sd.date()), "ratio": 2.0}]))
     assert abs(m2.loc[sd, "gap"]) < 0.05
+
+
+def test_a_split_on_whole_number_volumes_is_restated_not_refused():
+    """The exchange's share counts are whole numbers; a 3-for-2 split's 1.5 ratio must not fail on them (stress test,
+    6 Dec 2026: a stretch of history with no missing volume kept the column integer and pandas refused the write)."""
+    d = _ohlc(120)
+    d["volume"] = d["volume"].astype("int64")
+    day = d.index[60]
+    out = MV.prepare(d, [{"date": str(day.date()), "ratio": 1.5}])
+    assert out.loc[d.index[0], "volume"] == d["volume"].iat[0] * 1.5

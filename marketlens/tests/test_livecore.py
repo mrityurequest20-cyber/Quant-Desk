@@ -58,3 +58,19 @@ def test_the_live_front_is_the_close_of_day_front_two_calendar_days_out():
             " L.frontExpiry(r, at('2026-11-29T23:30:00')).expiry, L.frontExpiry({expiries: []}, 0)]))")
     out = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout)
     assert out == ["2026-12-08", "2026-12-01", "2026-12-01", None]          # Sunday night: Tuesday is still two days out
+
+
+def test_a_blank_or_impossible_quote_never_stops_the_live_read():
+    """Stress test, 6 Dec 2026: one null entry in the relay's quotes threw and stopped every live panel, and an
+    infinite price passed as fresh."""
+    import json, subprocess
+    from pathlib import Path
+    js = Path(__file__).resolve().parents[1] / "web" / "livecore.js"
+    q = {"NIFTY": None, "NIFTY-FUT": "x", "NIFTY08DEC2625900PE": None, "NIFTY08DEC2625900CE": None, "NIFTY08DEC2625700CE": {}, "NIFTY08DEC2625700PE": {"ltp": None, "age_s": 1}}
+    code = (f"const L=require({json.dumps(str(js))}); const q={json.dumps(q)}; q['NIFTY08DEC2625800CE']={{ltp:Infinity,age_s:1}};"
+            "const now=Date.parse('2026-12-07T06:00:00Z'); const r=L.readUnderlying(q,'NIFTY',{nowMs:now,maxAge:120});"
+            "const q2={NIFTY:{ltp:Infinity,age_s:1}}; const r2=L.readUnderlying(q2,'NIFTY',{nowMs:now,maxAge:120});"
+            "L.positioning(q,'NIFTY',now); L.futuresMonths(q,'NIFTY',{nowMs:now,maxAge:120},[],25700);"
+            "console.log(JSON.stringify([r.spot ?? null, r2.spot ?? null]))")
+    out = subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == [None, None]
