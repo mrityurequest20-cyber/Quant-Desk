@@ -258,13 +258,15 @@
   function statusBlock() {
     if (L.mode === "live") return "";
     const msg = {
-      closed: `Market closed: the live panels return at the 9:15 open. Everything below is the analysis at the last close.`,
-      mcx: `NSE has closed: its live panels return at the 9:15 open, and everything below is the analysis at today's close. MCX is still trading, live until ${LiveCore.mcxCloseHHMM(Date.now())} IST: <a href="#/commodities"><b>Commodities</b></a>.`,
-      nokey: `Live mode needs your live key on this device. <a href="#" onclick="MLLive.askKey();return false"><b>Add it</b></a>: it stays on this device and is the same key the desk app uses.`,
+      closed: `Market closed. Showing the last close; live returns at the 9:15 open.`,
+      mcx: `NSE closed. Showing today's close. MCX trades until ${LiveCore.mcxCloseHHMM(Date.now())} IST: <a href="#/commodities"><b>Commodities</b></a>.`,
+      nokey: `Showing the last close. <a href="#" onclick="MLLive.askKey();return false"><b>Add your live key</b></a> to see the market live (it stays on this device).`,
       error: `Live data unavailable: ${L.note || "the relay did not answer"}. Showing the analysis at the last close.`,
       init: `Connecting to the live feed…`,
     }[L.mode] || "";
-    return msg ? `<div class="callout" style="margin-bottom:16px">${msg}</div>` : "";
+    // setup and quiet states are one muted line; only a broken feed gets a box (amber: unusual)
+    if (!msg) return "";
+    return L.mode === "error" ? `<div class="callout warn" style="margin-bottom:16px">${msg}</div>` : `<div class="status-line"><span class="dot"></span><span>${msg}</span></div>`;
   }
 
   function pulse(ov) {

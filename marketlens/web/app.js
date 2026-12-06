@@ -184,9 +184,9 @@ function renderNav(ov, active) {
   const chgOf = (sym) => (live && live[sym] && live[sym].spotChg !== null ? live[sym].spotChg : m[sym]?.chg);
   const a = (href, label, tag = "") => `<a href="${href}" class="${active === href ? "on" : ""}">${label}${tag ? `<span class="tag">${tag}</span>` : ""}</a>`;
   $("#nav").innerHTML = `
-    ${a("#/", "Today")}${a("#/premarket", "Pre-market")}${a("#/news", "News", (() => { const n = (ov.news_top || []).filter((x) => x.heat === "flaring").length; return n ? n + " flaring" : ""; })())}${a("#/calendar", "Calendar")}${a("#/track", "Track record")}
-    <details class="nav-more"${["#/screener", "#/positioning", "#/breadth", "#/commodities", "#/flows", "#/alerts", "#/compare", "#/health", "#/method"].includes(active) ? " open" : ""}><summary class="nav-h">More</summary>
-    ${a("#/screener", "Volatility")}${a("#/positioning", "Who holds what")}${a("#/breadth", "Whole F&O market")}${a("#/commodities", "Commodities (MCX)")}${a("#/flows", "FII / DII money")}${a("#/alerts", "Alerts")}${a("#/compare", "Compare")}${a("#/health", "Data health")}${a("#/method", "How to read this")}</details>
+    ${a("#/", "Today")}${a("#/screener", "Instruments")}${a("#/breadth", "Market")}${a("#/news", "News", (() => { const n = (ov.news_top || []).filter((x) => x.heat === "flaring").length; return n ? n + " loud" : ""; })())}${a("#/alerts", "Alerts")}
+    <details class="nav-more"${["#/premarket", "#/calendar", "#/track", "#/positioning", "#/commodities", "#/flows", "#/compare", "#/health", "#/method"].includes(active) ? " open" : ""}><summary class="nav-h">More</summary>
+    ${a("#/premarket", "Before the open")}${a("#/calendar", "Calendar")}${a("#/track", "Track record")}${a("#/positioning", "Who holds what")}${a("#/flows", "FII / DII money")}${a("#/commodities", "Commodities (MCX)")}${a("#/compare", "Compare")}${a("#/health", "Data health")}${a("#/method", "How to read this")}</details>
     <div class="nav-h">Indices</div>
     ${idx.map((u) => a(`#/sym/${u.slug}`, u.symbol, vp(chgOf(u.symbol), 1) + "%")).join("")}
     <details class="nav-more"${stk.some((u) => active === `#/sym/${u.slug}`) ? " open" : ""}><summary class="nav-h">Stocks</summary>
@@ -219,13 +219,39 @@ function applyMode() {
   $$("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.mode === S.mode));
 }
 
+// ---------------------------------------------------------------- v4: the Lens, the answer first (lens.js)
+function lensHero(d, { dateline = "", lead = "" } = {}) {
+  const m = window.MLLens && MLLens.build(d);
+  if (!m) return "";
+  const h = MLLens.headline(m);
+  return `<section class="lens" aria-label="What options price">
+    <div class="lens-grid"><div>${dateline ? `<div class="dateline">${dateline}</div>` : ""}
+      <h1>${esc(h.h1)}</h1><p class="lead">${esc(lead || h.lead)}</p>
+      <div class="lens-plot" data-lens="${esc(m.symbol)}"></div>${MLLens.oddsHtml(m)}
+      <p class="foot">Blue is what options price. It is a range, not a forecast of which way.</p></div>
+      <div class="lens-side"><div class="dateline">The next expiries</div>${MLLens.tableHtml(m)}
+        <p class="foot a-only">A straddle prices the average move, so a fair range holds a little over half the time (about 57%), not two thirds.</p></div></div></section>`;
+}
+function lensDraw(root, d) {
+  const el = $(`.lens-plot`, root);
+  const m = window.MLLens && MLLens.build(d);
+  if (!el || !m) return;
+  const paint = () => { const w = el.clientWidth || 800, phone = w < 560; el.innerHTML = MLLens.svg(m, { width: w, height: phone ? 230 : 320, compact: phone }); };
+  paint();
+  if (!lensDraw.bound) { lensDraw.bound = true; window.addEventListener("resize", () => { const r = $(".lens-plot"); if (r && lensDraw.last) { const [rt, dd] = lensDraw.last; if (document.body.contains(rt)) lensDraw(rt, dd); } }); }
+  lensDraw.last = [root, d];
+}
+
 // ---------------------------------------------------------------- pages: pulse
 // ---------------------------------------------------------------- the market picture: market and news on one page
 const CAL_EVENT = { india_gdp: "growth_data", india_iip: "growth_data", india_cpi: "inflation_data", india_wpi: "inflation_data", rbi: "rbi_policy",
   us_cpi: "us_global_macro_data", us_jobs: "us_global_macro_data", fomc: "fed_us_rates", budget: "budget_fiscal_tax" };
+const DAY_IDX = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX"];
+// in the session the day's change is the live one, like every other price on screen
+function liveChg(sym, close) { const L = window.MLLive && MLLive.state.mode === "live" ? MLLive.state.reads : null; return L && L[sym] && L[sym].spotChg !== null && L[sym].spotChg !== undefined ? L[sym].spotChg : close; }
 async function pagePicture(app, ov) {
   $("#crumbs").textContent = "Today";
-  const [EL, P, N, TV, WM] = await Promise.all([eventLib(), premarketData(), newsData(), trackVerdicts(), whyMoved()]);
+  const [EL, P, N, TV, WM, NF] = await Promise.all([eventLib(), premarketData(), newsData(), trackVerdicts(), whyMoved(), symData("NIFTY").catch(() => null)]);
   const sc = ov.screener || [], by = Object.fromEntries(sc.map((x) => [x.symbol, x]));
   const pc = (v, d = 2) => (fin(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(d)}%` : "—");
   const libBy = {};
@@ -272,29 +298,44 @@ async function pagePicture(app, ov) {
   const m = Object.fromEntries(sc.map((x) => [x.symbol, x])), n = m.NIFTY || {};
   const fiiLS = ov.participants?.rows?.find((r) => r.who === "FII" && r.metric === "idx_fut_long_share");
   const fl = ov.flows?.FII;
-  app.innerHTML = `<div class="page-h"><div><h1>Today</h1><div class="sub">Where the market stands, what moved and the news behind it, and what is coming. Close data as of ${esc(ov.asof)}${intel.length ? "; live news cards included" : ""}; live panels refresh in the session.</div></div></div>
+  const hero = NF ? lensHero(NF, { dateline: `Today · after the close · ${esc(MLLens.dShort(ov.asof))}` }) : "";
+  app.innerHTML = `${hero || `<div class="page-h"><div><h1>Today</h1></div></div>`}
     ${liveSlot({ kind: "pulse", ov })}
     ${premarketPulseCard(P) ? `<div class="grid g2" style="margin-bottom:16px">${premarketPulseCard(P)}</div>` : ""}
-    <div class="grid g4" style="margin-bottom:16px">
+    <div class="grid ${hero ? "g3" : "g4"}" style="margin-bottom:16px">
       ${kpi({ label: "India VIX (fear gauge)", value: num(vix.now, 2), p: vix.p1y, lo: "calm", hi: "fearful", foot: fin(vix.now) ? `≈ ${(vix.now / Math.sqrt(252)).toFixed(2)}% expected NIFTY move a day` : "" })}
-      ${kpi({ label: "NIFTY: priced move to expiry", value: fin(n.move) ? "±" + pct(n.move, 1) : "—", unit: fin(n.move) ? `${n.move_days}d` : "",
+      ${hero ? "" : kpi({ label: "NIFTY: priced move to expiry", value: fin(n.move) ? "±" + pct(n.move, 1) : "—", unit: fin(n.move) ? `${n.move_days}d` : "",
         foot: fin(n.move) ? `a buyer's breakeven ≈ ±${num(n.spot * n.move)} pts + spread${fin(n.beat) ? ` · beaten on ${pct(n.beat, 0)} of past days` : ""}` : "" })}
       ${kpi({ label: "FIIs: long share, index futures", value: pct(fiiLS?.now, 0), p: fiiLS?.pct1y, lo: "short-heavy", hi: "long-heavy", foot: `vs the past year · 5-day change ${vp(fiiLS?.chg5)} pts` })}
       ${kpi({ label: "FII cash: last 5 sessions", value: (fl ? (fl.sum5 >= 0 ? "+" : "−") + "₹" + num(Math.abs(fl.sum5)) : "—"), unit: "cr", foot: fl ? `${fl.streak} day${fl.streak > 1 ? "s" : ""} of ${fl.streak_side} in a row` : "" })}
     </div>
     <div class="grid g2">
-    ${card({ title: "The market now", cls: "span2", body: `<ul class="story">${now.map((l) => `<li>${l}</li>`).join("")}</ul>${P && pmFresh(P) && (P.lines || []).length ? `<p class="small muted" style="margin-top:6px">Before the open: ${esc(P.lines[0])}</p>` : ""}` })}
+    ${card({ title: "The day against a normal day", cls: "span2", simple: "Each band is the move options price for one normal day. The number on the right is the day's move in those days; past the dashed line (twice a normal day) is where the alert fires.",
+      body: MLLens.dayBandsHtml(DAY_IDX.map((s) => by[s]).filter(Boolean).map((x) => ({ symbol: x.symbol, name: x.name, chg: liveChg(x.symbol, x.chg), iv: x.iv30 }))) })}
+    ${card({ title: "The market now", cls: "span2", level: "a", body: `<ul class="story">${now.map((l) => `<li>${l}</li>`).join("")}</ul>${P && pmFresh(P) && (P.lines || []).length ? `<p class="small muted" style="margin-top:6px">Before the open: ${esc(P.lines[0])}</p>` : ""}` })}
     ${card({ title: "Reading the picture", cls: "span2", simple: "A few plain readings that join the market and the news. They say how big and how priced, never which way.", body: reads.length ? `<ul class="story">${reads.map((r) => `<li>${r}</li>`).join("")}</ul>` : `<p class="muted">Nothing stands out.</p>` })}
-    ${card({ title: "What moved, and the news on it", cls: "span2", hint: "the biggest moves on the day, each with the news on it: labelled stories first, then the night's own search for headlines naming it; when there is none, whether the market moved it",
-      body: `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Instrument</th><th>Move</th><th>Futures</th><th>What changed</th><th>News on it</th></tr></thead><tbody>
-        ${movers.map((x) => { const n = newsOn(x.symbol); return `<tr><td><a href="#/sym/${esc(x.slug || x.symbol)}">${esc(x.symbol)}</a></td><td class="num">${pc(x.chg)}</td><td>${esc(x.buildup || "—")}</td>
-          <td class="small" style="white-space:normal;min-width:180px">${esc(changeOf(x.symbol) || "")}</td><td class="small" style="white-space:normal;min-width:260px">${n.length ? n.join("<br>") : `<span class="muted">${esc((whyOf(x.symbol) || {}).line || "no labelled news on it: a move without a story in the feed")}</span>`}</td></tr>`; }).join("")}</tbody></table></div>` })}
+    ${card({ title: "What moved, and the news on it", cls: "span2", hint: "the day's biggest moves: how many priced days each was, how much was its own, and the top story",
+      body: `<div class="movers s-only">${movers.map((x) => {
+          // v4: the move, how many priced days it was, how much was its own (not the market's), and one headline
+          const n = newsOn(x.symbol), w = whyOf(x.symbol), k = MLLens.dayRead({ chg: x.chg, iv: x.iv30 });
+          const own = w && fin(w.own) ? w.own : null, mkt = w && fin(w.market) ? w.market : null;
+          const sc = 3.5, pos = (v) => 50 + Math.max(-sc, Math.min(sc, v * 100)) / sc * 50;
+          const [a0, a1] = own !== null ? [Math.min(pos(0), pos(own)), Math.max(pos(0), pos(own))] : [50, 50];
+          return `<div class="mover"><a class="mover-n" href="#/sym/${esc(x.slug || x.symbol)}"><b>${esc(x.symbol)}</b><span>${esc(x.buildup || "")}</span></a>
+            <span class="num mover-c" style="color:${x.chg >= 0 ? "var(--pos)" : "var(--neg)"}">${pc(x.chg)}</span>
+            <span class="num mover-k${k && k.ratio >= 2 ? " hot" : ""}">${k ? k.ratio.toFixed(1) + "×" : ""}<small>${k ? "priced days" : ""}</small></span>
+            <span class="mover-s">${own !== null ? `<span class="mover-bar" aria-hidden="true"><i class="m"></i><i class="o" style="left:${a0.toFixed(1)}%;width:${(a1 - a0).toFixed(1)}%;background:${own >= 0 ? "var(--pos)" : "var(--neg)"}"></i></span>
+              <small class="num">${pc(own, 1)} its own · ${pc(mkt, 1)} the market</small>` : ""}</span>
+            <span class="mover-h">${n.length ? n[0] : `<span class="muted">${esc((w || {}).line || "No story in the feed for this move.")}</span>`}</span></div>`; }).join("")}</div>
+        <div class="tbl-wrap a-only"><table class="tbl"><thead><tr><th>Instrument</th><th>Move</th><th class="l">Futures</th><th class="l">What changed</th><th class="l">News on it</th></tr></thead><tbody>
+        ${movers.map((x) => { const n = newsOn(x.symbol); return `<tr><td><a href="#/sym/${esc(x.slug || x.symbol)}">${esc(x.symbol)}</a></td><td class="num" style="color:${x.chg >= 0 ? "var(--pos)" : "var(--neg)"}">${pc(x.chg)}</td><td class="l">${esc(x.buildup || "—")}</td>
+          <td class="small l" style="white-space:normal;min-width:180px">${esc(changeOf(x.symbol) || "")}</td><td class="small l" style="white-space:normal;min-width:260px">${n.length ? n.join("<br>") : `<span class="muted">${esc((whyOf(x.symbol) || {}).line || "no labelled news on it: a move without a story in the feed")}</span>`}</td></tr>`; }).join("")}</tbody></table></div>` })}
     ${card({ title: "News in play", cls: "span2", hint: "the live labelled headlines, with what that kind of news has done",
       body: intel.length ? `<ul class="story">${intel.slice(0, 6).map((c) => { const o = c.on[0] || {}; return `<li><span class="chip">${esc(evName(c.label.kind))}</span> ${esc(c.title)}<div class="small muted">${esc(o.symbol || "")}${o.view === "up" ? " reads positive" : o.view === "down" ? " reads negative" : ""}${fin(o.big) ? ` · big move after ${pct(o.big, 0)} of the time` : ""}${fin(o.beat_priced) ? ` · beat what options priced ${pct(o.beat_priced, 0)}` : ""}${o.next5 && fin(o.next5.up) ? ` · next 5 days up ${pct(o.next5.up, 0)}` : ""}</div></li>`; }).join("")}</ul><div style="margin-top:6px"><a class="small" href="#/news">Every card, with the closest past headlines →</a></div>`
         : `<p class="muted small">The live cards appear here with your live key during the day (they follow each news digest). ${((ov.news_top || []).filter((x) => x.heat === "flaring").length) ? "Flaring now: " + ov.news_top.filter((x) => x.heat === "flaring").map((x) => `<a href="#/news/${x.id}">${esc(x.name)}</a>`).join(", ") + "." : ""}</p>` })}
     ${card({ title: "Coming up, and what it did before", cls: "span2", hint: "the next week's scheduled events with the record of that kind of news on NIFTY",
-      body: upcoming.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>When</th><th>Event</th><th>Big move after</th><th>Move vs priced</th><th>IV after</th><th>Cases</th></tr></thead><tbody>
-        ${upcoming.map((u) => { const g = rec(CAL_EVENT[u.kind] || "", "NIFTY"); return `<tr><td>${esc(u.date)} ${esc(u.time || "")}</td><td>${esc(u.text)}</td>
+      body: upcoming.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>When</th><th class="l">Event</th><th>Big move after</th><th>Move vs priced</th><th>IV after</th><th>Cases</th></tr></thead><tbody>
+        ${upcoming.map((u) => { const g = rec(CAL_EVENT[u.kind] || "", "NIFTY"); return `<tr><td>${esc(u.date)} ${esc(u.time || "")}</td><td class="l">${esc(u.text)}</td>
           <td class="num">${g ? `${pct(g.big, 0)}${g.notable ? ` <span class="chip elevated">moves it</span>` : ""}` : "—"}</td><td class="num">${g && fin(g.vs_priced) ? num(g.vs_priced, 2) + "×" : "—"}</td>
           <td class="num">${g && fin(g.d_iv) ? `${g.d_iv >= 0 ? "+" : "−"}${Math.abs(g.d_iv * 100).toFixed(1)} pts` : "—"}</td><td class="num">${g ? num(g.n) : "—"}</td></tr>`; }).join("")}</tbody></table></div>`
         : `<p class="muted">No scheduled macro event in the next week.</p>` })}
@@ -304,13 +345,14 @@ async function pagePicture(app, ov) {
       body: (ov.changes || []).length ? `<ul class="story">${ov.changes.map((c) => `<li><a href="#/sym/${slug(c.symbol)}"><b>${esc(c.symbol)}</b></a> · ${esc(c.text.replace(c.symbol + ": ", ""))} <span class="chip ${Math.abs(c.z) >= 2.5 ? "extreme" : "elevated"}">${Math.abs(c.z).toFixed(1)}σ</span></li>`).join("")}</ul>` : `<div class="muted">A quiet day: no reading moved unusually for its instrument.</div>`,
       analyst: "Size of a change = the day's change divided by the standard deviation of that instrument's daily changes over the past year. Readings: 30-day IV, 25-delta risk reversal, 21-day realised vol." })}</div>
     <p class="muted small" style="margin-top:12px">Records are measured on news since 2019; a record of similar events, not a forecast. Direction is never read off this page. Every instrument side by side, the options map and India VIX's history are on <a href="#/screener">Volatility</a>.</p>`;
+  if (NF) lensDraw(app, NF);
   if (window.MLNews && !pagePicture.bound) { window.addEventListener("ml-news", () => { const h = location.hash || ""; if (h === "" || h === "#/" || h.startsWith("#/picture") || h.startsWith("#/today")) route({ soft: true }); }); pagePicture.bound = true; }
   if (window.MLNews) { MLNews.start(); }
 }
 
 async function pageScreener(app, ov) {
-  $("#crumbs").textContent = "Volatility";
-  app.innerHTML = `<div class="page-h"><div><h1>Volatility</h1><div class="sub">Every covered index and stock, side by side: what options charge and how much each has really been moving, each against its own past year.</div></div></div>
+  $("#crumbs").textContent = "Instruments";
+  app.innerHTML = `<div class="page-h"><div><h1>Instruments</h1><div class="sub">Every covered index and stock, side by side: what options charge and how much each has really been moving, each against its own past year.</div></div></div>
     ${liveSlot({ kind: "screener", ov })}
     <div class="grid g2" style="margin-bottom:16px">
       ${card({ title: "Options map", hint: "every instrument, one dot", simple: "Right = options expensive for that name (vs its own last year). Up = the price has really been moving a lot. Top-right: expensive for a reason. Bottom-right: expensive while calm.",
@@ -471,7 +513,7 @@ async function pageFlows(app, ov) {
 
 // ---------------------------------------------------------------- the whole F&O market (engine/breadth.py)
 async function pageBreadth(app, ov) {
-  $("#crumbs").textContent = "Whole F&O market";
+  $("#crumbs").textContent = "Market";
   let B;
   try { B = S.breadth || (S.breadth = await getJSON("data/breadth.json")); }
   catch (e) { app.innerHTML = `<div class="loading">The market-wide data is not built yet (${esc(e.message)}).</div>`; return; }
@@ -485,7 +527,7 @@ async function pageBreadth(app, ov) {
   const name = (sym) => (have.has(sym) ? `<a href="#/sym/${slug(sym)}"><b>${esc(sym)}</b></a>` : `<span>${esc(sym)}</span>`);
   const list = (xs) => xs.map((x) => `${name(x.symbol)} <span class="num">${pct(x.iv, 0)}</span> <span class="muted small">${ord(x.rank)}</span>`).join(" · ");
   const draw = () => {
-    app.innerHTML = `<div class="page-h"><div><h1>The whole F&O market</h1><div class="sub">Every stock in NSE's F&O list (${num(T.n_iv)} with a vol reading today), each judged against its own past year · as of ${B.asof}</div></div>${horizonSeg()}</div>
+    app.innerHTML = `<div class="page-h"><div><h1>Market</h1><div class="sub">Every stock in NSE's F&O list (${num(T.n_iv)} with a vol reading today), each judged against its own past year · as of ${B.asof}</div></div>${horizonSeg()}</div>
     <div class="grid g4">
       ${kpi({ label: "Options unusually dear", value: pct(vol.dear[vNow], 0), foot: `of stocks at their own 80th percentile of IV or above` })}
       ${kpi({ label: "Options unusually cheap", value: pct(vol.cheap[vNow], 0), foot: `at their own 20th percentile or below` })}
@@ -999,9 +1041,9 @@ async function premarketData() { try { return await getJSON("data/premarket.json
 const istToday = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
 function pmFresh(P) { return P && String(P.asof || "").slice(0, 10) === istToday(); }
 async function pagePremarket(app, ov) {
-  $("#crumbs").textContent = "Pre-market";
+  $("#crumbs").textContent = "Before the open";
   const P = await premarketData();
-  const head = `<div class="page-h"><div><h1>Pre-market</h1><div class="sub">Where NIFTY should open, how big the day should be, and the regime: GIFT NIFTY and the overnight cues read through models measured on NIFTY since 2019, each with its out-of-sample record. Refreshed at about 08:15, 08:45 and 09:05 IST on trading days.</div></div></div>`;
+  const head = `<div class="page-h"><div><h1>Before the open</h1><div class="sub">Where NIFTY should open, how big the day should be, and the regime: GIFT NIFTY and the overnight cues read through models measured on NIFTY since 2019, each with its out-of-sample record. Refreshed at about 08:15, 08:45 and 09:05 IST on trading days.</div></div></div>`;
   if (!P) { app.innerHTML = head + card({ title: "The morning in plain words", body: `<p class="muted">No morning snapshot yet: the first one is written on the next trading morning at about 08:15 IST.</p>` }); return; }
   const fresh = pmFresh(P), M = P.model || {}, gf = P.gift, cg = P.cue_gap, rg = P.range, r = P.regime || {};
   const pc = (v, d = 2) => (fin(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(d)}%` : "—");
@@ -1231,15 +1273,13 @@ async function pageSymbol(app, ov, sl, tab = "overview") {
 
 function symOverview(el, d, u, pos52) {
   const h = d.headline, m = h.metrics, c = d.cards;
-  el.innerHTML = `
-    <div class="hero">
-      <section class="card"><div class="lab muted small">Last close</div>
+  const priceLine = `Last close <span class="num" style="color:var(--text)">${num(h.spot, h.spot > 1000 ? 0 : 2)}</span> <span class="num" style="color:${h.chg >= 0 ? "var(--pos)" : "var(--neg)"}">${vp(h.chg, 2)}%</span> · 52-week ${num(h.lo52)} – ${num(h.hi52)}`;
+  const lh = lensHero(d, { dateline: priceLine });
+  el.innerHTML = `${lh || `<div class="hero"><section class="card"><div class="lab muted small">Last close</div>
         <div><span class="price num">${num(h.spot, h.spot > 1000 ? 0 : 2)}</span> <span class="chg num ${h.chg >= 0 ? "pos" : "neg"}">${vp(h.chg, 2)}%</span></div>
         <div class="range52"><div class="track"><i style="left:${pos52}%"></i></div><div class="pbar-l"><span>52w low ${num(h.lo52)}</span><span>52w high ${num(h.hi52)}</span></div></div>
-        <div class="chart short" id="spark" style="margin-top:8px"></div>
-      </section>
-      ${card({ title: "The story today", body: `<ul class="story">${d.story.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` })}
-    </div>
+        <div class="chart short" id="spark" style="margin-top:8px"></div></section></div>`}
+    <div style="margin-top:16px">${card({ title: "The story today", body: `<ul class="story">${d.story.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` })}</div>
     <div class="grid g4" style="margin-top:16px">
       ${kpi({ label: "Options price (IV 30d)", value: pct(m.iv30), p: m.iv_p1y, lo: "low for it", hi: "high for it", foot: `5-day change ${vp(m.iv30_chg5)} vol pts` })}
       ${kpi({ label: "Actual movement (21d)", value: pct(m.rv21), p: m.rv_p, lo: "quiet", hi: "wild", foot: `≈ ${pct(m.rv21 / Math.sqrt(252), 2)} a day` })}
@@ -1258,8 +1298,9 @@ function symOverview(el, d, u, pos52) {
     </div>`;
   const t = theme();
   const s = slice(d.series, ["close"], "1Y");
-  chart("#spark", { grid: { left: 0, right: 0, top: 6, bottom: 0 }, xAxis: axisX(s.d, t, { show: false }), yAxis: axisY(t, null, { show: false }),
-    series: [line("Close", s.close, t.s1, { areaStyle: { color: t.s1, opacity: .08 } })] });
+  if ($("#spark")) chart("#spark", { grid: { left: 0, right: 0, top: 6, bottom: 0 }, xAxis: axisX(s.d, t, { show: false }), yAxis: axisY(t, null, { show: false }),
+    series: [line("Close", s.close, t.text2, { areaStyle: { color: t.text2, opacity: .05 } })] });
+  lensDraw(el, d);
 }
 function rulesHtml(d) {
   const r = d.rules || {}, ch = d.changes || [];
