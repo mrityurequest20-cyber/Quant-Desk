@@ -74,3 +74,7 @@ Direction. News (tested 4 Dec 2026: no skill). Instruments outside the universe.
   baseline now does exactly that, as this spec says ("what the app shows now"). Model, features and pass bars are
   unchanged. The first run's numbers (indices skill −0.0056, stocks −0.0014, both fail) are kept in the results
   note.
+- 6 Dec 2026, from review (Graphify): the baseline was fitted only on train rows that have every model feature, so a
+  feature's gaps changed the app's own rate. It is now fitted on every train row, as the app's rate is; the model
+  and the scoring still use the feature-complete rows, the same rows for both. Verdict unchanged (indices −0.63%,
+  stocks −0.05%).

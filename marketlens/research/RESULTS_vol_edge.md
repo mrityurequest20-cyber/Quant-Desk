@@ -8,7 +8,7 @@ run). Fit on 2019–2023, test on 2024 to date. Reproduce with
 
 | | Bar | Indices | Stocks |
 |---|---|---|---|
-| **A. Conditional odds**: Brier skill vs the Lens's own rate | ≥ 1%, 90% low end > 0, slope 0.7–1.3 | **−0.5%** [−1.7%, +0.6%], slope 0.04 | **−0.2%** [−1.1%, +0.7%], slope 0.06 |
+| **A. Conditional odds**: Brier skill vs the Lens's own rate | ≥ 1%, 90% low end > 0, slope 0.7–1.3 | **−0.6%** [−1.8%, +0.5%], slope 0.05 | **−0.05%** [−1.0%, +0.9%], slope 0.10 |
 | **B. HAR + IV vs IV alone**: QLIKE gain | ≥ 3%, Newey-West t ≥ 2 | +2.1%, t = 0.24 | +0.3%, t = 0.23 |
 | HAR alone vs IV alone | (reported) | **−11%** (worse) | **−11%** (worse) |
 
@@ -46,5 +46,6 @@ Because it is one input picked out of a bundle that failed, it is **not** shippe
 is the owner's call (proposal: on a stock page, when results fall before the expiry, the odds use that stock's
 "results ahead" rate and say so).
 
-The first run had a baseline bug (see the spec's change log). Its numbers: indices skill −0.56%, stocks −0.14%, both
-fail, the same verdict.
+Two baseline fixes after the first run (see the spec's change log). The earlier numbers: first run, indices −0.56%,
+stocks −0.14%; second run (baseline fitted on feature-complete rows only), indices −0.54%, stocks −0.18%. All fail,
+the same verdict.

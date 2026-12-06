@@ -269,9 +269,13 @@ def study_a(df: pd.DataFrame, seed: int = 7, draws: int = 2000) -> dict:
     d = d[(d["days"] >= 1) & (d["days"] <= 45)]
     d["bucket"] = bucket_of(d["days"])
     d["inside"] = (d["realised"] <= d["implied_move"]).astype(float)
-    d = d.dropna(subset=["bucket"] + FEATS)
+    d = d.dropna(subset=["bucket"])
+    # the baseline is fitted on every train row, as the app's rate is; the model and the scoring use the rows that
+    # have all the features, the same rows for both
+    every_tr = d[d["date"] < SPLIT]
+    d = d.dropna(subset=FEATS)
     tr, te = d[d["date"] < SPLIT].copy(), d[d["date"] >= SPLIT].copy()
-    tr["p0"], te["p0"] = baseline(tr, tr), baseline(tr, te)
+    tr["p0"], te["p0"] = baseline(every_tr, tr), baseline(every_tr, te)
     te = te.dropna(subset=["p0"])
     mu = tr[FEATS].mean()
     sd = tr[FEATS].std().replace(0, 1)
