@@ -219,13 +219,36 @@ function applyMode() {
   $$("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.mode === S.mode));
 }
 
+// ---------------------------------------------------------------- v4: the Lens, the answer first (lens.js)
+function lensHero(d, { dateline = "", lead = "" } = {}) {
+  const m = window.MLLens && MLLens.build(d);
+  if (!m) return "";
+  const h = MLLens.headline(m);
+  return `<section class="lens" aria-label="What options price">
+    <div class="lens-grid"><div>${dateline ? `<div class="dateline">${dateline}</div>` : ""}
+      <h1>${esc(h.h1)}</h1><p class="lead">${esc(lead || h.lead)}</p>
+      <div class="lens-plot" data-lens="${esc(m.symbol)}"></div>${MLLens.oddsHtml(m)}
+      <p class="foot">Blue is what options price. It is a range, not a forecast of which way.</p></div>
+      <div class="lens-side"><div class="dateline">The next expiries</div>${MLLens.tableHtml(m)}
+        <p class="foot a-only">A straddle prices the average move, so a fair range holds a little over half the time (about 57%), not two thirds.</p></div></div></section>`;
+}
+function lensDraw(root, d) {
+  const el = $(`.lens-plot`, root);
+  const m = window.MLLens && MLLens.build(d);
+  if (!el || !m) return;
+  const paint = () => { const w = el.clientWidth || 800, phone = w < 560; el.innerHTML = MLLens.svg(m, { width: w, height: phone ? 230 : 320, compact: phone }); };
+  paint();
+  if (!lensDraw.bound) { lensDraw.bound = true; window.addEventListener("resize", () => { const r = $(".lens-plot"); if (r && lensDraw.last) { const [rt, dd] = lensDraw.last; if (document.body.contains(rt)) lensDraw(rt, dd); } }); }
+  lensDraw.last = [root, d];
+}
+
 // ---------------------------------------------------------------- pages: pulse
 // ---------------------------------------------------------------- the market picture: market and news on one page
 const CAL_EVENT = { india_gdp: "growth_data", india_iip: "growth_data", india_cpi: "inflation_data", india_wpi: "inflation_data", rbi: "rbi_policy",
   us_cpi: "us_global_macro_data", us_jobs: "us_global_macro_data", fomc: "fed_us_rates", budget: "budget_fiscal_tax" };
 async function pagePicture(app, ov) {
   $("#crumbs").textContent = "Today";
-  const [EL, P, N, TV, WM] = await Promise.all([eventLib(), premarketData(), newsData(), trackVerdicts(), whyMoved()]);
+  const [EL, P, N, TV, WM, NF] = await Promise.all([eventLib(), premarketData(), newsData(), trackVerdicts(), whyMoved(), symData("NIFTY").catch(() => null)]);
   const sc = ov.screener || [], by = Object.fromEntries(sc.map((x) => [x.symbol, x]));
   const pc = (v, d = 2) => (fin(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(d)}%` : "—");
   const libBy = {};
@@ -272,12 +295,13 @@ async function pagePicture(app, ov) {
   const m = Object.fromEntries(sc.map((x) => [x.symbol, x])), n = m.NIFTY || {};
   const fiiLS = ov.participants?.rows?.find((r) => r.who === "FII" && r.metric === "idx_fut_long_share");
   const fl = ov.flows?.FII;
-  app.innerHTML = `<div class="page-h"><div><h1>Today</h1><div class="sub">Where the market stands, what moved and the news behind it, and what is coming. Close data as of ${esc(ov.asof)}${intel.length ? "; live news cards included" : ""}; live panels refresh in the session.</div></div></div>
+  const hero = NF ? lensHero(NF, { dateline: `Today · after the close · ${esc(MLLens.dShort(ov.asof))}` }) : "";
+  app.innerHTML = `${hero || `<div class="page-h"><div><h1>Today</h1></div></div>`}<div class="sub muted small" style="margin:-6px 0 16px">Below: where the market stands, what moved and the news behind it, and what is coming. Close data as of ${esc(ov.asof)}${intel.length ? "; live news cards included" : ""}; live panels refresh in the session.</div>
     ${liveSlot({ kind: "pulse", ov })}
     ${premarketPulseCard(P) ? `<div class="grid g2" style="margin-bottom:16px">${premarketPulseCard(P)}</div>` : ""}
-    <div class="grid g4" style="margin-bottom:16px">
+    <div class="grid ${hero ? "g3" : "g4"}" style="margin-bottom:16px">
       ${kpi({ label: "India VIX (fear gauge)", value: num(vix.now, 2), p: vix.p1y, lo: "calm", hi: "fearful", foot: fin(vix.now) ? `≈ ${(vix.now / Math.sqrt(252)).toFixed(2)}% expected NIFTY move a day` : "" })}
-      ${kpi({ label: "NIFTY: priced move to expiry", value: fin(n.move) ? "±" + pct(n.move, 1) : "—", unit: fin(n.move) ? `${n.move_days}d` : "",
+      ${hero ? "" : kpi({ label: "NIFTY: priced move to expiry", value: fin(n.move) ? "±" + pct(n.move, 1) : "—", unit: fin(n.move) ? `${n.move_days}d` : "",
         foot: fin(n.move) ? `a buyer's breakeven ≈ ±${num(n.spot * n.move)} pts + spread${fin(n.beat) ? ` · beaten on ${pct(n.beat, 0)} of past days` : ""}` : "" })}
       ${kpi({ label: "FIIs: long share, index futures", value: pct(fiiLS?.now, 0), p: fiiLS?.pct1y, lo: "short-heavy", hi: "long-heavy", foot: `vs the past year · 5-day change ${vp(fiiLS?.chg5)} pts` })}
       ${kpi({ label: "FII cash: last 5 sessions", value: (fl ? (fl.sum5 >= 0 ? "+" : "−") + "₹" + num(Math.abs(fl.sum5)) : "—"), unit: "cr", foot: fl ? `${fl.streak} day${fl.streak > 1 ? "s" : ""} of ${fl.streak_side} in a row` : "" })}
@@ -304,6 +328,7 @@ async function pagePicture(app, ov) {
       body: (ov.changes || []).length ? `<ul class="story">${ov.changes.map((c) => `<li><a href="#/sym/${slug(c.symbol)}"><b>${esc(c.symbol)}</b></a> · ${esc(c.text.replace(c.symbol + ": ", ""))} <span class="chip ${Math.abs(c.z) >= 2.5 ? "extreme" : "elevated"}">${Math.abs(c.z).toFixed(1)}σ</span></li>`).join("")}</ul>` : `<div class="muted">A quiet day: no reading moved unusually for its instrument.</div>`,
       analyst: "Size of a change = the day's change divided by the standard deviation of that instrument's daily changes over the past year. Readings: 30-day IV, 25-delta risk reversal, 21-day realised vol." })}</div>
     <p class="muted small" style="margin-top:12px">Records are measured on news since 2019; a record of similar events, not a forecast. Direction is never read off this page. Every instrument side by side, the options map and India VIX's history are on <a href="#/screener">Volatility</a>.</p>`;
+  if (NF) lensDraw(app, NF);
   if (window.MLNews && !pagePicture.bound) { window.addEventListener("ml-news", () => { const h = location.hash || ""; if (h === "" || h === "#/" || h.startsWith("#/picture") || h.startsWith("#/today")) route({ soft: true }); }); pagePicture.bound = true; }
   if (window.MLNews) { MLNews.start(); }
 }
@@ -1231,7 +1256,7 @@ async function pageSymbol(app, ov, sl, tab = "overview") {
 
 function symOverview(el, d, u, pos52) {
   const h = d.headline, m = h.metrics, c = d.cards;
-  el.innerHTML = `
+  el.innerHTML = `${lensHero(d)}
     <div class="hero">
       <section class="card"><div class="lab muted small">Last close</div>
         <div><span class="price num">${num(h.spot, h.spot > 1000 ? 0 : 2)}</span> <span class="chg num ${h.chg >= 0 ? "pos" : "neg"}">${vp(h.chg, 2)}%</span></div>
@@ -1259,7 +1284,8 @@ function symOverview(el, d, u, pos52) {
   const t = theme();
   const s = slice(d.series, ["close"], "1Y");
   chart("#spark", { grid: { left: 0, right: 0, top: 6, bottom: 0 }, xAxis: axisX(s.d, t, { show: false }), yAxis: axisY(t, null, { show: false }),
-    series: [line("Close", s.close, t.s1, { areaStyle: { color: t.s1, opacity: .08 } })] });
+    series: [line("Close", s.close, t.text2, { areaStyle: { color: t.text2, opacity: .05 } })] });
+  lensDraw(el, d);
 }
 function rulesHtml(d) {
   const r = d.rules || {}, ch = d.changes || [];

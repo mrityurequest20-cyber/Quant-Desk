@@ -10,7 +10,7 @@ const VERSION = "marketlens-v1";
 const SCOPE = new URL("./", self.location).pathname;           // "/lens/"
 const STATIC = /\/(vendor\/|icons\/)/;
 const SHELL = ["./", "index.html", "style.css", "app.js", "livecore.js", "live-ui.js", "newslive.js", "alertrules.js", "explain.js",
-  "payoff.js", "readguide.js", "plainwords.js", "manifest.webmanifest", "vendor/echarts.min.js", "icons/icon-192.png", "icons/icon.svg"];
+  "payoff.js", "lens.js", "readguide.js", "plainwords.js", "manifest.webmanifest", "vendor/echarts.min.js", "icons/icon-192.png", "icons/icon.svg"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).catch(() => null).then(() => self.skipWaiting()));
