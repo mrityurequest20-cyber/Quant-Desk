@@ -96,6 +96,9 @@
   }
 
   // ---- one underlying's chains from the snapshot ----
+  // a usable quote: an object with a finite positive price no older than maxAge. The relay's JSON can carry a blank
+  // entry or a bad print; one such entry must never stop the read of everything else (stress test, 6 Dec 2026)
+  const ok = (q, maxAge) => !!q && typeof q === "object" && Number.isFinite(q.ltp) && q.ltp > 0 && q.age_s <= maxAge;
   function chains(quotes, symbol, maxAge) {
     const out = {};
     for (const name in quotes) {
@@ -103,7 +106,7 @@
       const m = OPT.exec(name);
       if (!m || m[1] !== symbol) continue;
       const q = quotes[name];
-      if (!(q.age_s <= maxAge) || !(q.ltp > 0)) continue;
+      if (!ok(q, maxAge)) continue;
       const e = expiryDate(m[2], m[3], m[4]);
       (out[e] = out[e] || []).push({ K: +m[5], right: m[6], ltp: q.ltp, vol: q.vol || 0, oi: q.oi || 0, age: q.age_s, bid: q.bid, ask: q.ask });
     }
@@ -228,7 +231,7 @@
     const hhmm = opts.closeHHMM || "15:30";
     // an MCX commodity has no spot: its option chain is on the future (CRUDEOIL-MCX), which stands in for the spot too
     const sq = opts.futName ? null : quotes[symbol], fq = quotes[opts.futName || symbol + "-FUT"];
-    const fresh = (q) => q && q.age_s <= maxAge && q.ltp > 0;
+    const fresh = (q) => ok(q, maxAge);
     const out = { symbol, spot: fresh(sq) ? sq.ltp : (opts.futName && fresh(fq) ? fq.ltp : null), spotChg: fresh(sq) && Number.isFinite(sq.chg) ? sq.chg / 100 : null,
       spotAge: sq ? sq.age_s : null, src: sq ? sq.src : null,
       fut: fresh(fq) ? { ltp: fq.ltp, oi: fq.oi || 0, chg: Number.isFinite(fq.chg) ? fq.chg / 100 : null, age: fq.age_s, e: fq.e || null } : null,
@@ -316,7 +319,7 @@
   // the SAME contract's close (build.py fut_months), carry only 20+ days out, and the calendar spread to the month before
   function futuresMonths(quotes, symbol, opts, baseMonths, spot) {
     const { nowMs, maxAge } = opts, today = istDate(nowMs);
-    const fresh = (q) => q && q.age_s <= maxAge && q.ltp > 0;
+    const fresh = (q) => ok(q, maxAge);
     const close = {};
     (baseMonths || []).forEach((m) => { close[m.expiry] = m; });
     const rows = [];
@@ -481,7 +484,7 @@
   // future's price and OI, and the open interest over every live expiry. null when nothing about it is fresh.
   function positioning(quotes, symbol, nowMs, opts = {}) {
     const maxAge = opts.maxAge || 120, optMaxAge = opts.optMaxAge || 480;
-    const fresh = (q) => q && q.age_s <= maxAge && q.ltp > 0;
+    const fresh = (q) => ok(q, maxAge);
     const sq = opts.futName ? null : quotes[symbol], fq = quotes[opts.futName || symbol + "-FUT"];
     const fut = fresh(fq) ? fq : null;
     const spot = fresh(sq) ? sq.ltp : opts.futName && fut ? fut.ltp : null;

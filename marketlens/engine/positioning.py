@@ -193,6 +193,8 @@ PARTS = ("FII", "DII", "Pro", "Client")
 
 def participant_books(poi: pd.DataFrame) -> pd.DataFrame:
     """Wide daily frame of each participant's net positions (contracts) by product, and their long shares."""
+    if poi.empty:                                   # no participant file yet: no books (an absent table reads as empty)
+        return pd.DataFrame()
     p = poi.copy()
     p["participant"] = p["participant"].astype(str)
     p = p[p["participant"].isin(PARTS)]

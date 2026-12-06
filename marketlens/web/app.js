@@ -1209,7 +1209,7 @@ const TABS = [["overview", "Overview"], ["vol", "Volatility"], ["move", "Expecte
 
 async function pageSymbol(app, ov, sl, tab = "overview") {
   const u = ov.universe.find((x) => x.slug === sl);
-  if (!u) { app.innerHTML = `<div class="loading">Unknown instrument.</div>`; return; }
+  if (!u) { app.innerHTML = `<div class="loading">No instrument called “${esc(sl)}”. <a href="#/screener">All instruments →</a></div>`; return; }
   $("#crumbs").innerHTML = `${esc(u.symbol)} <span class="muted">· ${esc(u.name)}</span>`;
   app.innerHTML = `<div class="loading">Loading ${esc(u.symbol)}…</div>`;
   const [d] = await Promise.all([symData(u.symbol), trackVerdicts()]);
@@ -1334,8 +1334,8 @@ function symMove(el, d, u) {
   const f0 = (d.term.now || [])[0];
   el.innerHTML = `
     <div class="grid g2">
-      ${card({ title: "The priced range to expiry", hint: f0 ? `${f0.expiry} · ${f0.days} days` : "", simple: c.move?.simple, analyst: c.move?.analyst, cls: "span2", body: `<div class="chart tall" id="fan"></div>
-        <div class="legend"><span style="--c:${t.s1}">Price</span><span style="--c:${t.s2}">±1 priced move (straddle)</span><span style="--c:${t.s3}">±2×</span></div>` })}
+      ${card({ title: "The priced range to expiry", hint: f0 ? `${f0.expiry} · ${f0.days} days` : "", simple: c.move?.simple, analyst: c.move?.analyst, cls: "span2", body: f0 ? `<div class="chart tall" id="fan"></div>
+        <div class="legend"><span style="--c:${t.s1}">Price</span><span style="--c:${t.s2}">±1 priced move (straddle)</span><span style="--c:${t.s3}">±2×</span></div>` : `<p class="muted">No option prices for ${esc(u.symbol)} in today's data (its options trade thinly), so there is no priced range to draw today.</p>` })}
       ${card({ title: "Did the price stay inside the priced move?", hint: `by days to expiry · ${num(sc.n)} days since ${sc.since}`, simple: `Overall the price ended inside the straddle-priced range ${pct(sc.inside_all, 0)} of the time (last year: ${pct(sc.inside_1y, 0)}). A fairly priced straddle gives about 57%: above that, options were on average more expensive than the moves that followed.`,
         body: `<div class="chart" id="sc"></div>`, analyst: `Median realised/implied ratio over the last year: ${fin(sc.ratio_1y) ? sc.ratio_1y.toFixed(2) : "—"} (below 1 = moves smaller than priced). The 90th-percentile ratio per bucket is in the tooltip: the tail is where straddle sellers lose.` })}
       ${card({ level: "a", title: "Priced vs actual, each day", hint: "front expiry, last ~400 days", simple: "Each dot is a day: across is the move options priced, up is the move that happened by expiry. Dots above the line beat the price.", body: `<div class="chart" id="scat"></div>` })}
